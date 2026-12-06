@@ -103,17 +103,18 @@ class PipelineService:
         pipeline = self.create_pipeline(pipeline_type, config)
         run_id = None
 
-        for event in pipeline.run_stream(input_data, context):
-            # 记录活跃的流水线
-            if event.event == "start" and event.metadata:
-                run_id = event.metadata.get('run_id')
-                if run_id:
-                    self._active_pipelines[run_id] = pipeline
+        try:
+            for event in pipeline.run_stream(input_data, context):
+                # 记录活跃的流水线
+                if event.event == "start" and event.metadata:
+                    run_id = event.metadata.get('run_id')
+                    if run_id:
+                        self._active_pipelines[run_id] = pipeline
 
-            yield event
-
-            # 清理已完成的流水线
-            if event.event == "finish" and run_id:
+                yield event
+        finally:
+            # 无论正常完成、抛出异常还是客户端断连（GeneratorExit），一律清理活跃引用
+            if run_id:
                 self._active_pipelines.pop(run_id, None)
 
     def get_active_pipeline(self, run_id: str) -> Optional[BasePipeline]:

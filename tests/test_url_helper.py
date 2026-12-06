@@ -2,8 +2,6 @@
 
 from unittest.mock import MagicMock, patch
 
-import pytest
-
 from backend.routes.config_routes import _test_image_api, _test_openai_compatible
 from backend.utils.url_helper import build_models_url, resolve_api_url
 
@@ -182,8 +180,8 @@ class TestConfigApiRoute:
 
     @patch("requests.get")
     def test_route_image_api_volcano_test(self, mock_get, monkeypatch):
-        from flask import Flask
         from backend.routes.config_routes import create_config_blueprint
+        from flask import Flask
 
         monkeypatch.setenv("REDINK_AUTH_TOKEN", "")
 

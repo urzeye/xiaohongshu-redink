@@ -250,7 +250,7 @@ class PublishService:
 
     async def start_service(self) -> Dict[str, Any]:
         """
-        启动 MCP / VibeSurf 服务进程
+        启动 xiaohongshu-mcp 服务进程
 
         Returns:
             dict: 启动结果与当前状态
@@ -272,6 +272,16 @@ class PublishService:
         """
         return self.gateway.install_binary()
 
+    def _resolve_cookies_file(self) -> Optional[Path]:
+        """优先读取 data_dir/cookies.json（与 account_manager 一致），其次回退项目根目录 cookies.json。"""
+        data_cookies = self.data_dir / "cookies.json" if getattr(self, "data_dir", None) else None
+        if data_cookies and data_cookies.exists():
+            return data_cookies
+        root_cookies = self.project_root / "cookies.json"
+        if root_cookies.exists():
+            return root_cookies
+        return None
+
     def _sync_creator_session_cookie(self) -> bool:
         """
         自动同步 galaxy_creator_session_id 到 cookies.json。
@@ -284,8 +294,8 @@ class PublishService:
         此函数将当前主站 web_session 映射注入为 galaxy_creator_session_id，
         确保 MCP 检查通过并顺利进入发布流程。
         """
-        cookies_file = self.project_root / "cookies.json"
-        if not cookies_file.exists():
+        cookies_file = self._resolve_cookies_file()
+        if not cookies_file:
             return False
         try:
             with open(cookies_file, "r", encoding="utf-8") as f:
@@ -334,15 +344,16 @@ class PublishService:
             })
 
             data["cookies"] = cookies
-            with open(cookies_file, "w", encoding="utf-8") as f:
-                json.dump(data, f, ensure_ascii=False, indent=2)
+            from backend.utils.file_utils import atomic_write_json
+
+            atomic_write_json(cookies_file, data)
             if hasattr(self, "data_dir") and self.data_dir:
-                try:
-                    self.data_dir.mkdir(parents=True, exist_ok=True)
-                    with open(self.data_dir / "cookies.json", "w", encoding="utf-8") as f:
-                        json.dump(data, f, ensure_ascii=False, indent=2)
-                except Exception:
-                    pass
+                data_cookies = self.data_dir / "cookies.json"
+                if data_cookies.resolve() != cookies_file.resolve():
+                    try:
+                        atomic_write_json(data_cookies, data)
+                    except Exception:
+                        pass
             logger.info("已自动同步 galaxy_creator_session_id 到 cookies.json")
             return True
         except Exception as e:
@@ -354,8 +365,8 @@ class PublishService:
         # 优先确保创作者会话 Cookie 已同步
         self._sync_creator_session_cookie()
 
-        cookies_file = self.project_root / "cookies.json"
-        if not cookies_file.exists():
+        cookies_file = self._resolve_cookies_file()
+        if not cookies_file or not cookies_file.exists():
             return {
                 "has_file": False,
                 "logged_in": False,

@@ -6,11 +6,13 @@ import uuid
 import time
 import threading
 import hashlib
+from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor, as_completed, TimeoutError
-from typing import Dict, Any, Generator, List, Optional, Tuple
+from typing import Any, Callable, Dict, Generator, List, Optional, Tuple
 from backend.application.services.provider_config_service import get_provider_config_service
 from backend.infrastructure.generators.factory import ImageGeneratorFactory
 from backend.utils.image_compressor import compress_image
+from backend.utils.path_safety import resolve_within, validate_safe_id
 
 logger = logging.getLogger(__name__)
 
@@ -25,7 +27,8 @@ class ImageService:
     # 并发配置
     MAX_CONCURRENT = max(1, int(os.getenv('GEMINI_MAX_CONCURRENT', '1')))  # 默认保持 1，允许环境变量覆盖
     AUTO_RETRY_COUNT = max(0, int(os.getenv('IMAGE_RETRY_COUNT', '1')))  # 默认 1，允许环境变量覆盖
-    REQUEST_DELAY = 35  # 请求间隔（秒），避免触发速率限制
+    REQUEST_DELAY = max(0, int(os.getenv('IMAGE_REQUEST_DELAY', '35')))  # 请求间隔（秒），支持环境变量覆盖
+    MAX_TASK_STATES = 50  # 任务状态内存缓存上限，超限按 FIFO 淘汰防止内存泄漏
 
     def __init__(self, provider_name: str = None):
         """
@@ -52,8 +55,9 @@ class ImageService:
         except Exception as e:
             logger.warning(f"ImageService 暂未配置有效服务商: {e}")
 
-        # 创建生成器实例
+        # 创建生成器实例（先初始化默认 provider_type 防止无有效 Key 时抛 UnboundLocalError）
         self.generator = None
+        provider_type = "unconfigured"
         if provider_config:
             provider_type = provider_config.get('type', provider_name)
             logger.debug(f"创建生成器: type={provider_type}")
@@ -85,14 +89,58 @@ class ImageService:
         if self.storage_mode == STORAGE_MODE_LOCAL:
             os.makedirs(self.history_root_dir, exist_ok=True)
 
-        # 当前任务的输出目录（每个任务一个子文件夹）
-        self.current_task_dir = None
-        self.current_task_id = None  # 用于 Supabase 存储
-
-        # 存储任务状态（用于重试）
-        self._task_states: Dict[str, Dict] = {}
+        # 任务状态内存缓存（加锁 + 有界 LRU/FIFO 淘汰，避免多任务并发竞争与内存泄漏）
+        self._task_states_lock = threading.RLock()
+        self._task_states: "OrderedDict[str, Dict[str, Any]]" = OrderedDict()
 
         logger.info(f"ImageService 初始化完成: provider={provider_name}, type={provider_type}")
+
+    def _resolve_task_dir(self, task_id: str) -> str:
+        """经安全校验解析本地模式任务输出目录。"""
+        safe_task_id = validate_safe_id(task_id, "task_id")
+        return str(resolve_within(self.history_root_dir, safe_task_id))
+
+    def _set_task_state(self, task_id: str, state: Dict[str, Any]) -> None:
+        """线程安全写入任务状态并按上限淘汰最旧条目。"""
+        with self._task_states_lock:
+            if task_id in self._task_states:
+                self._task_states.move_to_end(task_id)
+            self._task_states[task_id] = state
+            while len(self._task_states) > self.MAX_TASK_STATES:
+                self._task_states.popitem(last=False)
+
+    def _record_task_success(self, task_id: str, index: int, filename: str, cover_image: Optional[bytes] = None) -> None:
+        with self._task_states_lock:
+            state = self._task_states.get(task_id)
+            if state is None:
+                return
+            state["generated"][index] = filename
+            state["failed"].pop(index, None)
+            if cover_image is not None:
+                state["cover_image"] = cover_image
+
+    def _record_task_failure(self, task_id: str, index: int, error: Optional[str]) -> None:
+        with self._task_states_lock:
+            state = self._task_states.get(task_id)
+            if state is None:
+                return
+            state["failed"][index] = error
+
+    @staticmethod
+    def _sleep_interruptible(seconds: float, cancel_check: Optional[Callable[[], bool]] = None) -> bool:
+        """可被取消信号中断的等待；若被取消返回 True，否则等待结束返回 False。"""
+        deadline = time.monotonic() + max(0.0, float(seconds))
+        while True:
+            if cancel_check is not None:
+                try:
+                    if cancel_check():
+                        return True
+                except Exception:
+                    pass
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return False
+            time.sleep(min(0.5, remaining))
 
     @property
     def is_supabase_mode(self) -> bool:
@@ -113,52 +161,40 @@ class ImageService:
         with open(prompt_path, "r", encoding="utf-8") as f:
             return f.read()
 
-    def _save_image(self, image_data: bytes, filename: str, task_dir: str = None) -> str:
+    def _save_image(self, image_data: bytes, filename: str, task_id: str, task_dir: Optional[str] = None) -> str:
         """
-        保存图片，同时生成缩略图
-
-        根据存储模式选择保存到本地文件系统或 Supabase Storage
-
-        Args:
-            image_data: 图片二进制数据
-            filename: 文件名
-            task_dir: 任务目录（本地模式使用，如果为None则使用当前任务目录）
-
-        Returns:
-            保存的文件路径（本地模式）或 URL（Supabase 模式）
+        保存图片，同时生成缩略图（所有任务上下文均经参数显式透传，杜绝并发串写）。
         """
         if self.is_supabase_mode:
-            return self._save_image_supabase(image_data, filename)
-        return self._save_image_local(image_data, filename, task_dir)
+            return self._save_image_supabase(image_data, filename, task_id)
+        resolved_dir = task_dir or self._resolve_task_dir(task_id)
+        return self._save_image_local(image_data, filename, resolved_dir)
 
-    def _save_image_supabase(self, image_data: bytes, filename: str) -> str:
+    def _save_image_supabase(self, image_data: bytes, filename: str, task_id: str) -> str:
         """Supabase 模式：上传图片到 Storage"""
-        from backend.utils.supabase_client import upload_image, get_image_url
+        from backend.utils.supabase_client import upload_image
 
-        if self.current_task_id is None:
-            raise ValueError("任务 ID 未设置")
+        safe_task_id = validate_safe_id(task_id, "task_id")
 
         # 上传原图
-        url = upload_image(self.current_task_id, filename, image_data)
+        url = upload_image(safe_task_id, filename, image_data)
         if not url:
             raise Exception(f"上传图片失败: {filename}")
 
         # 生成并上传缩略图
         thumbnail_data = compress_image(image_data, max_size_kb=50)
         thumbnail_filename = f"thumb_{filename}"
-        upload_image(self.current_task_id, thumbnail_filename, thumbnail_data)
+        upload_image(safe_task_id, thumbnail_filename, thumbnail_data)
 
-        logger.debug(f"图片已上传到 Supabase Storage: {self.current_task_id}/{filename}")
+        logger.debug(f"图片已上传到 Supabase Storage: {safe_task_id}/{filename}")
         return url
 
-    def _save_image_local(self, image_data: bytes, filename: str, task_dir: str = None) -> str:
+    def _save_image_local(self, image_data: bytes, filename: str, task_dir: str) -> str:
         """本地模式：保存图片到本地文件系统"""
-        if task_dir is None:
-            task_dir = self.current_task_dir
-
-        if task_dir is None:
+        if not task_dir:
             raise ValueError("任务目录未设置")
 
+        os.makedirs(task_dir, exist_ok=True)
         # 保存原图
         filepath = os.path.join(task_dir, filename)
         with open(filepath, "wb") as f:
@@ -367,11 +403,13 @@ class ImageService:
                     quality=self.provider_config.get('quality', 'standard'),
                 )
 
-            # 保存图片（避免依赖全局 current_task_dir，按 task_id 推导目录，防止并发/重试时目录丢失）
+            # 保存图片（显式透传 task_id，不依赖实例共享状态，避免并发串写）
             filename = f"{index}.png"
-            task_dir = os.path.join(self.history_root_dir, task_id)
-            os.makedirs(task_dir, exist_ok=True)
-            self._save_image(image_data, filename, task_dir)
+            task_dir: Optional[str] = None
+            if not self.is_supabase_mode:
+                task_dir = self._resolve_task_dir(task_id)
+                os.makedirs(task_dir, exist_ok=True)
+            self._save_image(image_data, filename, task_id=task_id, task_dir=task_dir)
             logger.info(f"✅ 图片 [{index}] 生成成功: {filename}")
 
             return (index, True, filename, None, image_data)
@@ -437,42 +475,26 @@ class ImageService:
         user_topic: str = "",
         custom_prompt: str = "",
         system_prompt: str = "",
+        cancel_check: Optional[Callable[[], bool]] = None,
     ) -> Generator[Dict[str, Any], None, None]:
         """
-        生成图片（生成器，支持 SSE 流式返回）
-        优化版本：先生成封面，然后并发生成其他页面
-
-        Args:
-            pages: 页面列表
-            task_id: 任务 ID（可选）
-            full_outline: 完整的大纲文本（用于保持风格一致）
-            user_images: 用户上传的参考图片列表（可选）
-            user_topic: 用户原始输入（用于保持意图一致）
-            custom_prompt: 用户自定义提示词（可选）
-            system_prompt: 用户自定义系统提示词（可选）
-
-        Yields:
-            进度事件字典
+        生成图片（生成器，支持 SSE 流式返回与取消检测）
+        优化版本：先生成封面，然后并发/顺序生成其他页面
         """
         normalized_task_id = (task_id or "").strip() if isinstance(task_id, str) or task_id is None else str(task_id).strip()
         if not normalized_task_id:
             task_id = f"task_{uuid.uuid4().hex[:8]}"
         else:
-            task_id = normalized_task_id
+            task_id = validate_safe_id(normalized_task_id, "task_id")
 
         logger.info(f"开始图片生成任务: task_id={task_id}, pages={len(pages)}")
 
-        # 设置任务 ID 和目录
-        self.current_task_id = task_id
         if self.is_supabase_mode:
-            # Supabase 模式不需要本地目录
-            self.current_task_dir = None
             logger.debug(f"Supabase 存储模式: task_id={task_id}")
         else:
-            # 本地模式：创建任务专属目录
-            self.current_task_dir = os.path.join(self.history_root_dir, task_id)
-            os.makedirs(self.current_task_dir, exist_ok=True)
-            logger.debug(f"任务目录: {self.current_task_dir}")
+            task_dir = self._resolve_task_dir(task_id)
+            os.makedirs(task_dir, exist_ok=True)
+            logger.debug(f"任务目录: {task_dir}")
 
         total = len(pages)
         generated_images = []
@@ -484,18 +506,21 @@ class ImageService:
         if user_images:
             compressed_user_images = [compress_image(img, max_size_kb=200) for img in user_images]
 
-        # 初始化任务状态
-        self._task_states[task_id] = {
-            "pages": pages,
-            "generated": {},
-            "failed": {},
-            "cover_image": None,
-            "full_outline": full_outline,
-            "user_images": compressed_user_images,
-            "user_topic": user_topic,
-            "custom_prompt": custom_prompt,
-            "system_prompt": system_prompt,
-        }
+        # 线程安全写入有界任务状态
+        self._set_task_state(
+            task_id,
+            {
+                "pages": pages,
+                "generated": {},
+                "failed": {},
+                "cover_image": None,
+                "full_outline": full_outline,
+                "user_images": compressed_user_images,
+                "user_topic": user_topic,
+                "custom_prompt": custom_prompt,
+                "system_prompt": system_prompt,
+            },
+        )
 
         # ==================== 第一阶段：生成封面 ====================
         cover_page = None
@@ -537,13 +562,11 @@ class ImageService:
 
             if success:
                 generated_images.append(filename)
-                self._task_states[task_id]["generated"][index] = filename
 
                 # 保存封面图片作为参考（压缩到200KB以内）
-                # 注意：cover_image_bytes 在上面的 _generate_single_image 中已获取
                 if cover_image_bytes:
                     cover_image_data = compress_image(cover_image_bytes, max_size_kb=200)
-                    self._task_states[task_id]["cover_image"] = cover_image_data
+                self._record_task_success(task_id, index, filename, cover_image=cover_image_data)
 
                 yield {
                     "event": "complete",
@@ -555,7 +578,7 @@ class ImageService:
                     }
                 }
 
-                # 封面生成后等待，避免速率限制
+                # 封面生成后可中断等待，避免速率限制
                 if self.REQUEST_DELAY > 0 and other_pages:
                     logger.info(f"封面生成完成，等待 {self.REQUEST_DELAY} 秒后生成内容页...")
                     yield {
@@ -568,10 +591,12 @@ class ImageService:
                             "phase": "cover"
                         }
                     }
-                    time.sleep(self.REQUEST_DELAY)
+                    if self._sleep_interruptible(self.REQUEST_DELAY, cancel_check):
+                        logger.info(f"图片任务已取消，终止后续等待: task_id={task_id}")
+                        return
             else:
                 failed_pages.append(cover_page)
-                self._task_states[task_id]["failed"][index] = error
+                self._record_task_failure(task_id, index, error)
 
                 yield {
                     "event": "error",
@@ -646,13 +671,18 @@ class ImageService:
 
                     # 收集结果
                     for future in as_completed(future_to_page):
+                        if cancel_check is not None and cancel_check():
+                            for pending in future_to_page:
+                                pending.cancel()
+                            logger.info(f"并发图片任务收到取消信号，已中止: task_id={task_id}")
+                            return
                         page = future_to_page[future]
                         try:
                             index, success, filename, error, _ = future.result()
 
                             if success:
                                 generated_images.append(filename)
-                                self._task_states[task_id]["generated"][index] = filename
+                                self._record_task_success(task_id, index, filename)
 
                                 yield {
                                     "event": "complete",
@@ -665,7 +695,7 @@ class ImageService:
                                 }
                             else:
                                 failed_pages.append(page)
-                                self._task_states[task_id]["failed"][index] = error
+                                self._record_task_failure(task_id, index, error)
 
                                 yield {
                                     "event": "error",
@@ -681,7 +711,7 @@ class ImageService:
                         except Exception as e:
                             failed_pages.append(page)
                             error_msg = str(e)
-                            self._task_states[task_id]["failed"][page["index"]] = error_msg
+                            self._record_task_failure(task_id, page["index"], error_msg)
 
                             yield {
                                 "event": "error",
@@ -707,7 +737,10 @@ class ImageService:
                 }
 
                 for i, page in enumerate(other_pages):
-                    # 在非第一张图片前添加延迟，避免触发速率限制
+                    if cancel_check is not None and cancel_check():
+                        logger.info(f"顺序图片任务收到取消信号，已中止: task_id={task_id}")
+                        return
+                    # 在非第一张图片前添加可取消延迟，避免触发速率限制
                     if i > 0 and self.REQUEST_DELAY > 0:
                         logger.info(f"等待 {self.REQUEST_DELAY} 秒后生成下一张图片（避免速率限制）...")
                         yield {
@@ -721,7 +754,9 @@ class ImageService:
                                 "phase": "content"
                             }
                         }
-                        time.sleep(self.REQUEST_DELAY)
+                        if self._sleep_interruptible(self.REQUEST_DELAY, cancel_check):
+                            logger.info(f"顺序图片任务在等待阶段取消，已中止: task_id={task_id}")
+                            return
 
                     # 发送生成进度
                     yield {
@@ -750,7 +785,7 @@ class ImageService:
 
                     if success:
                         generated_images.append(filename)
-                        self._task_states[task_id]["generated"][index] = filename
+                        self._record_task_success(task_id, index, filename)
 
                         yield {
                             "event": "complete",
@@ -763,7 +798,7 @@ class ImageService:
                         }
                     else:
                         failed_pages.append(page)
-                        self._task_states[task_id]["failed"][index] = error
+                        self._record_task_failure(task_id, index, error)
 
                         yield {
                             "event": "error",
@@ -815,23 +850,20 @@ class ImageService:
         Returns:
             生成结果
         """
-        # 设置任务 ID 和目录
-        self.current_task_id = task_id
-        if self.is_supabase_mode:
-            self.current_task_dir = None
-        else:
-            self.current_task_dir = os.path.join(self.history_root_dir, task_id)
-            os.makedirs(self.current_task_dir, exist_ok=True)
+        safe_task_id = validate_safe_id(task_id, "task_id")
+        task_dir: Optional[str] = None
+        if not self.is_supabase_mode:
+            task_dir = self._resolve_task_dir(safe_task_id)
+            os.makedirs(task_dir, exist_ok=True)
 
         reference_image = None
         user_images = None
 
-        # 首先尝试从任务状态中获取上下文
-        if task_id in self._task_states:
-            task_state = self._task_states[task_id]
+        # 首先尝试从任务状态中获取上下文（加锁读取快照）
+        task_state = self.get_task_state(safe_task_id)
+        if task_state:
             if use_reference:
                 reference_image = task_state.get("cover_image")
-            # 如果没有传入上下文，则使用任务状态中的
             if not full_outline:
                 full_outline = task_state.get("full_outline", "")
             if not user_topic:
@@ -842,18 +874,17 @@ class ImageService:
                 system_prompt = task_state.get("system_prompt", "")
             user_images = task_state.get("user_images")
 
-        # 如果任务状态中没有封面图，尝试从文件系统加载
-        if use_reference and reference_image is None:
-            cover_path = os.path.join(self.current_task_dir, "0.png")
+        # 如果任务状态中没有封面图，且处于本地模式，尝试从文件系统加载
+        if use_reference and reference_image is None and task_dir is not None:
+            cover_path = os.path.join(task_dir, "0.png")
             if os.path.exists(cover_path):
                 with open(cover_path, "rb") as f:
                     cover_data = f.read()
-                # 压缩封面图到 200KB
                 reference_image = compress_image(cover_data, max_size_kb=200)
 
         index, success, filename, error, _ = self._generate_single_image(
             page,
-            task_id,
+            safe_task_id,
             reference_image,
             0,
             full_outline,
@@ -864,15 +895,12 @@ class ImageService:
         )
 
         if success:
-            if task_id in self._task_states:
-                self._task_states[task_id]["generated"][index] = filename
-                if index in self._task_states[task_id]["failed"]:
-                    del self._task_states[task_id]["failed"][index]
+            self._record_task_success(safe_task_id, index, filename)
 
             return {
                 "success": True,
                 "index": index,
-                "image_url": f"/api/images/{task_id}/{filename}"
+                "image_url": f"/api/images/{safe_task_id}/{filename}"
             }
         else:
             return {
@@ -899,10 +927,9 @@ class ImageService:
         Yields:
             进度事件
         """
-        # 获取参考图
-        reference_image = None
-        if task_id in self._task_states:
-            reference_image = self._task_states[task_id].get("cover_image")
+        safe_task_id = validate_safe_id(task_id, "task_id")
+        task_state = self.get_task_state(safe_task_id)
+        reference_image = task_state.get("cover_image") if task_state else None
 
         total = len(pages)
         success_count = 0
@@ -916,33 +943,27 @@ class ImageService:
             }
         }
 
-        # 并发重试
         # 从任务状态中获取上下文信息
-        full_outline = ""
-        user_topic = ""
-        persisted_custom_prompt = ""
-        persisted_system_prompt = ""
-        user_images = None
-        if task_id in self._task_states:
-            full_outline = self._task_states[task_id].get("full_outline", "")
-            user_topic = self._task_states[task_id].get("user_topic", "")
-            persisted_custom_prompt = self._task_states[task_id].get("custom_prompt", "")
-            persisted_system_prompt = self._task_states[task_id].get("system_prompt", "")
-            user_images = self._task_states[task_id].get("user_images")
+        full_outline = task_state.get("full_outline", "") if task_state else ""
+        user_topic = task_state.get("user_topic", "") if task_state else ""
+        persisted_custom_prompt = task_state.get("custom_prompt", "") if task_state else ""
+        persisted_system_prompt = task_state.get("system_prompt", "") if task_state else ""
+        user_images = task_state.get("user_images") if task_state else None
 
         effective_custom_prompt = str(custom_prompt or persisted_custom_prompt or "").strip()
         effective_system_prompt = str(system_prompt or persisted_system_prompt or "").strip()
 
-        if task_id in self._task_states:
-            self._task_states[task_id]["custom_prompt"] = effective_custom_prompt
-            self._task_states[task_id]["system_prompt"] = effective_system_prompt
+        with self._task_states_lock:
+            if safe_task_id in self._task_states:
+                self._task_states[safe_task_id]["custom_prompt"] = effective_custom_prompt
+                self._task_states[safe_task_id]["system_prompt"] = effective_system_prompt
 
         with ThreadPoolExecutor(max_workers=self.MAX_CONCURRENT) as executor:
             future_to_page = {
                 executor.submit(
                     self._generate_single_image,
                     page,
-                    task_id,
+                    safe_task_id,
                     reference_image,
                     0,  # retry_count
                     full_outline,  # 传入完整大纲
@@ -961,17 +982,14 @@ class ImageService:
 
                     if success:
                         success_count += 1
-                        if task_id in self._task_states:
-                            self._task_states[task_id]["generated"][index] = filename
-                            if index in self._task_states[task_id]["failed"]:
-                                del self._task_states[task_id]["failed"][index]
+                        self._record_task_success(safe_task_id, index, filename)
 
                         yield {
                             "event": "complete",
                             "data": {
                                 "index": index,
                                 "status": "done",
-                                "image_url": f"/api/images/{task_id}/{filename}"
+                                "image_url": f"/api/images/{safe_task_id}/{filename}"
                             }
                         }
                     else:
@@ -1042,40 +1060,33 @@ class ImageService:
         )
 
     def get_image_path(self, task_id: str, filename: str) -> str:
-        """
-        获取图片路径或 URL
-
-        Args:
-            task_id: 任务ID
-            filename: 文件名
-
-        Returns:
-            本地模式返回完整路径，Supabase 模式返回公开 URL
-        """
+        """获取经沙箱校验的图片路径或公开 URL。"""
+        safe_task_id = validate_safe_id(task_id, "task_id")
+        safe_filename = validate_safe_id(filename, "filename")
         if self.is_supabase_mode:
             from backend.utils.supabase_client import get_image_url
-            return get_image_url(task_id, filename)
-        task_dir = os.path.join(self.history_root_dir, task_id)
-        candidate = os.path.join(task_dir, filename)
+            return get_image_url(safe_task_id, safe_filename)
+        candidate = str(resolve_within(self.history_root_dir, safe_task_id, safe_filename))
         if not os.path.exists(candidate):
-            # 兼容回退：尝试从项目根目录历史文件夹查找
             project_history = os.path.join(
                 os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(__file__)))),
                 "history"
             )
-            fallback = os.path.join(project_history, task_id, filename)
+            fallback = str(resolve_within(project_history, safe_task_id, safe_filename))
             if os.path.exists(fallback):
                 return fallback
         return candidate
 
     def get_task_state(self, task_id: str) -> Optional[Dict]:
-        """获取任务状态"""
-        return self._task_states.get(task_id)
+        """线程安全获取任务状态副本。"""
+        with self._task_states_lock:
+            state = self._task_states.get(task_id)
+            return dict(state) if state is not None else None
 
     def cleanup_task(self, task_id: str):
-        """清理任务状态（释放内存）"""
-        if task_id in self._task_states:
-            del self._task_states[task_id]
+        """线程安全清理任务状态（释放内存）。"""
+        with self._task_states_lock:
+            self._task_states.pop(task_id, None)
 
 
 # 全局服务实例

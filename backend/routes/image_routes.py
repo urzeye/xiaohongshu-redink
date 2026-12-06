@@ -11,39 +11,32 @@
 import os
 import json
 import logging
-import re
 from flask import Blueprint, request, Response, send_file
 from backend.application.services import get_image_generation_application_service
 from backend.interfaces.http import json_response
 from backend.middleware import is_auth_enabled
+from backend.utils.path_safety import resolve_within, validate_safe_id
 from .utils import log_request, log_error
 
 logger = logging.getLogger(__name__)
-image_generation_app_service = get_image_generation_application_service()
+image_generation_app_service = None
 
-_SAFE_SEGMENT_RE = re.compile(r'^[A-Za-z0-9._-]+$')
 _ALLOWED_IMAGE_EXTS = {'.png', '.jpg', '.jpeg', '.webp'}
 
 
+def _get_image_generation_service():
+    """延迟获取图片生成应用服务，支持配置热重载并兼容测试注入。"""
+    return image_generation_app_service or get_image_generation_application_service()
+
+
 def _validate_path_segment(segment: str, name: str) -> str:
-    """校验路径片段，避免路径穿越"""
-    if not segment or segment in {'.', '..'}:
-        raise ValueError(f"{name} 无效")
-    if not _SAFE_SEGMENT_RE.match(segment):
-        raise ValueError(f"{name} 包含非法字符")
-    for sep in (os.path.sep, os.path.altsep):
-        if sep and sep in segment:
-            raise ValueError(f"{name} 不能包含路径分隔符")
-    return segment
+    """校验路径片段，避免路径穿越。"""
+    return validate_safe_id(segment, name)
 
 
 def _safe_join(base_dir: str, *paths: str) -> str:
-    """安全拼接路径，确保结果位于基准目录下"""
-    base_dir_abs = os.path.abspath(base_dir)
-    candidate = os.path.abspath(os.path.join(base_dir_abs, *paths))
-    if os.path.commonpath([candidate, base_dir_abs]) != base_dir_abs:
-        raise ValueError("路径非法")
-    return candidate
+    """安全拼接路径，确保结果位于基准目录下。"""
+    return str(resolve_within(base_dir, *paths))
 
 
 def _is_valid_page(page: dict) -> bool:
@@ -150,6 +143,11 @@ def create_image_blueprint():
 
             return send_file(filepath)
 
+        except ValueError as e:
+            return json_response({
+                "success": False,
+                "error": f"参数错误: {str(e)}"
+            }, 400)
         except Exception as e:
             log_error('/images', e)
             error_msg = str(e)
@@ -196,18 +194,25 @@ def create_image_blueprint():
                     "success": False,
                     "error": "参数错误：task_id 和 pages 不能为空。\n请提供任务ID和要重试的页面列表。"
                 }, 400)
+            try:
+                safe_task_id = validate_safe_id(task_id, "task_id")
+            except ValueError as e:
+                return json_response({
+                    "success": False,
+                    "error": f"参数错误：{e}"
+                }, 400)
             if any(not _is_valid_page(page) for page in pages):
                 return json_response({
                     "success": False,
                     "error": "参数错误：pages 格式不正确。"
                 }, 400)
 
-            logger.info(f"🔄 批量重试失败图片: task={task_id}, 共 {len(pages)} 页")
+            logger.info(f"🔄 批量重试失败图片: task={safe_task_id}, 共 {len(pages)} 页")
 
             def generate():
                 """SSE 事件生成器"""
-                for event in image_generation_app_service.retry_failed_images(
-                    task_id,
+                for event in _get_image_generation_service().retry_failed_images(
+                    safe_task_id,
                     pages,
                     user_prompt=user_prompt,
                     system_prompt=system_prompt,
@@ -278,10 +283,17 @@ def create_image_blueprint():
                     "success": False,
                     "error": "参数错误：task_id 和 page 不能为空。\n请提供任务ID和页面信息。"
                 }, 400)
+            try:
+                safe_task_id = validate_safe_id(task_id, "task_id")
+            except ValueError as e:
+                return json_response({
+                    "success": False,
+                    "error": f"参数错误：{e}"
+                }, 400)
 
-            logger.info(f"🔄 重新生成图片: task={task_id}, page={page.get('index')}")
-            result = image_generation_app_service.regenerate_image(
-                task_id, page, use_reference,
+            logger.info(f"🔄 重新生成图片: task={safe_task_id}, page={page.get('index')}")
+            result = _get_image_generation_service().regenerate_image(
+                safe_task_id, page, use_reference,
                 full_outline=full_outline,
                 user_topic=user_topic,
                 user_prompt=user_prompt,
@@ -321,7 +333,8 @@ def create_image_blueprint():
           - has_cover: 是否有封面图
         """
         try:
-            state = image_generation_app_service.get_task_state(task_id)
+            safe_task_id = validate_safe_id(task_id, "task_id")
+            state = _get_image_generation_service().get_task_state(safe_task_id)
 
             if state is None:
                 return json_response({
@@ -341,6 +354,11 @@ def create_image_blueprint():
                 "state": safe_state
             }, 200)
 
+        except ValueError as e:
+            return json_response({
+                "success": False,
+                "error": f"参数错误：{e}"
+            }, 400)
         except Exception as e:
             error_msg = str(e)
             return json_response({

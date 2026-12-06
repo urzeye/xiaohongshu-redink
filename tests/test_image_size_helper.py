@@ -1,13 +1,12 @@
 """图片尺寸与宽高比解析测试。"""
 
-from backend.utils.image_size_helper import (
-    resolve_image_dimensions,
-    normalize_aspect_ratio,
-    is_volcano_ark,
-    is_siliconflow,
-    is_dall_e_3,
-)
 from backend.infrastructure.generators.image_api import ImageApiGenerator
+from backend.utils.image_size_helper import (
+    is_dall_e_3,
+    is_volcano_ark,
+    normalize_aspect_ratio,
+    resolve_image_dimensions,
+)
 
 
 def test_normalize_aspect_ratio():

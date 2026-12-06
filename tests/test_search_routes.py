@@ -1,8 +1,7 @@
 """搜索路由测试。"""
 
-from flask import Flask
-
 from backend.routes import search_routes
+from flask import Flask
 
 
 class _FakeSearchApplicationService:

@@ -3,16 +3,18 @@
 from __future__ import annotations
 
 import os
+import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, scoped_session, sessionmaker
 
 _ENGINE: Engine | None = None
 _SESSION_FACTORY: scoped_session | None = None
+_SCOPE_DEPTH = threading.local()
 
 DB_URL_ENV = "REDINK_DATABASE_URL"
 DB_URL_FALLBACK_ENV = "DATABASE_URL"
@@ -54,13 +56,26 @@ def get_engine() -> Engine:
         return _ENGINE
 
     database_url = get_database_url()
-    connect_args = {"check_same_thread": False} if database_url.startswith("sqlite") else {}
-    _ENGINE = create_engine(
+    is_sqlite = database_url.startswith("sqlite")
+    connect_args = {"check_same_thread": False, "timeout": 5} if is_sqlite else {}
+    engine = create_engine(
         database_url,
         future=True,
         pool_pre_ping=True,
         connect_args=connect_args,
     )
+    if is_sqlite:
+        @event.listens_for(engine, "connect")
+        def _set_sqlite_pragmas(dbapi_connection, _connection_record) -> None:
+            cursor = dbapi_connection.cursor()
+            try:
+                cursor.execute("PRAGMA journal_mode=WAL;")
+                cursor.execute("PRAGMA busy_timeout=5000;")
+                cursor.execute("PRAGMA foreign_keys=ON;")
+            finally:
+                cursor.close()
+
+    _ENGINE = engine
     return _ENGINE
 
 
@@ -84,16 +99,23 @@ def get_session_factory() -> scoped_session:
 
 @contextmanager
 def session_scope() -> Iterator[Session]:
-    """提供带提交/回滚的会话上下文。"""
-    session = get_session_factory()()
+    """提供带提交/回滚与线程清理（remove）的会话上下文。"""
+    factory = get_session_factory()
+    depth = getattr(_SCOPE_DEPTH, "value", 0)
+    _SCOPE_DEPTH.value = depth + 1
+    session = factory()
     try:
         yield session
-        session.commit()
+        if depth == 0:
+            session.commit()
     except Exception:
         session.rollback()
         raise
     finally:
-        session.close()
+        _SCOPE_DEPTH.value = depth
+        if depth == 0:
+            session.close()
+            factory.remove()
 
 
 def init_database_schema() -> None:

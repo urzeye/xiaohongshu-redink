@@ -1,12 +1,12 @@
+
 import pytest
-from unittest.mock import Mock, MagicMock
-from backend.utils.text_client import retry_on_transient_error
 from backend.application.services import (
-    get_outline_application_service,
-    reset_outline_application_service,
     get_content_application_service,
+    get_outline_application_service,
     reset_content_application_service,
+    reset_outline_application_service,
 )
+from backend.utils.text_client import retry_on_transient_error
 
 
 def test_retry_on_transient_error_succeeds_after_503():

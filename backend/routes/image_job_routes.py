@@ -3,14 +3,21 @@
 from __future__ import annotations
 
 import logging
+from typing import Any
 
 from flask import Blueprint, request
 
 from backend.application.services import get_image_job_application_service
 from backend.interfaces.http import json_response
+from backend.utils.path_safety import validate_safe_id
 
 logger = logging.getLogger(__name__)
-image_job_app_service = get_image_job_application_service()
+image_job_app_service: Any = None
+
+
+def _get_image_job_service() -> Any:
+    """延迟获取异步图片任务服务，避免模块导入期固化并兼容测试注入。"""
+    return image_job_app_service or get_image_job_application_service()
 
 
 def _is_valid_page(page: dict) -> bool:
@@ -52,10 +59,20 @@ def create_image_job_blueprint():
             if any(not _is_valid_page(page) for page in pages):
                 return json_response({"success": False, "error": "参数错误：pages 格式不正确"}, 400)
 
-            job_id = image_job_app_service.create_job(
+            raw_task_id = data.get("task_id")
+            safe_task_id: str | None = None
+            if raw_task_id is not None and str(raw_task_id).strip():
+                safe_task_id = validate_safe_id(str(raw_task_id), "task_id")
+
+            raw_record_id = data.get("record_id")
+            safe_record_id: str | None = None
+            if raw_record_id is not None and str(raw_record_id).strip():
+                safe_record_id = validate_safe_id(str(raw_record_id), "record_id")
+
+            job_id = _get_image_job_service().create_job(
                 pages=pages,
-                task_id=data.get("task_id"),
-                record_id=data.get("record_id"),
+                task_id=safe_task_id,
+                record_id=safe_record_id,
                 full_outline=str(data.get("full_outline") or ""),
                 user_images_base64=data.get("user_images") if isinstance(data.get("user_images"), list) else [],
                 user_topic=str(data.get("user_topic") or ""),
@@ -63,6 +80,8 @@ def create_image_job_blueprint():
                 system_prompt=str(data.get("system_prompt") or "").strip(),
             )
             return json_response({"success": True, "job_id": job_id, "status": "queued"}, 200)
+        except ValueError as exc:
+            return json_response({"success": False, "error": f"参数错误：{exc}"}, 400)
         except Exception as exc:
             logger.exception(f"创建异步图片任务失败: {exc}")
             return json_response({"success": False, "error": str(exc)}, 500)
@@ -71,7 +90,7 @@ def create_image_job_blueprint():
     def get_image_job(job_id: str):
         """获取异步图片任务详情。"""
         try:
-            result = image_job_app_service.get_job(job_id)
+            result = _get_image_job_service().get_job(job_id)
             if not result:
                 return json_response({"success": False, "error": "任务不存在"}, 404)
             return json_response({"success": True, "data": result}, 200)
@@ -86,7 +105,7 @@ def create_image_job_blueprint():
             page = request.args.get("page", 1, type=int)
             page_size = request.args.get("page_size", 20, type=int)
             status = (request.args.get("status") or "").strip() or None
-            result = image_job_app_service.list_jobs(page=page, page_size=page_size, status=status)
+            result = _get_image_job_service().list_jobs(page=page, page_size=page_size, status=status)
             return json_response({"success": True, **result}, 200)
         except Exception as exc:
             logger.exception(f"查询异步图片任务失败: {exc}")
@@ -96,7 +115,7 @@ def create_image_job_blueprint():
     def cancel_image_job(job_id: str):
         """请求取消异步图片任务。"""
         try:
-            success = image_job_app_service.cancel_job(job_id)
+            success = _get_image_job_service().cancel_job(job_id)
             if not success:
                 return json_response({"success": False, "error": "任务不存在或不可取消"}, 404)
             return json_response({"success": True, "job_id": job_id, "cancel_requested": True}, 200)

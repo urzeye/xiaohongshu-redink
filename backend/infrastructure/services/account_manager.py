@@ -21,6 +21,7 @@ from urllib.parse import unquote
 
 import requests
 
+from backend.utils.file_utils import atomic_write_json
 from backend.utils.mcp_manager import mcp_manager
 
 logger = logging.getLogger(__name__)
@@ -42,6 +43,7 @@ class XiaohongshuAccountManager:
         self,
         project_root: Optional[Path] = None,
         data_dir: Optional[Path] = None,
+        defer_init: bool = False,
     ):
         self.project_root = project_root or Path(
             os.getenv("REDINK_ROOT") or Path(__file__).resolve().parents[3]
@@ -62,8 +64,9 @@ class XiaohongshuAccountManager:
         self.data_cookies_file = self.data_dir / "cookies.json"
         self.backup_cookies_file = self.data_dir / "cookies_backup_adding.json"
 
-        self.accounts_dir.mkdir(parents=True, exist_ok=True)
-        self.ensure_initialized()
+        if not defer_init:
+            self.accounts_dir.mkdir(parents=True, exist_ok=True)
+            self.ensure_initialized()
 
     # ---------------- 基础辅助方法 ----------------
 
@@ -80,9 +83,7 @@ class XiaohongshuAccountManager:
 
     def _write_json_file(self, path: Path, data: Dict[str, Any]) -> bool:
         try:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            with open(path, "w", encoding="utf-8") as f:
-                json.dump(data, f, ensure_ascii=False, indent=2)
+            atomic_write_json(path, data)
             return True
         except Exception as e:
             logger.error(f"写入 JSON 文件失败 ({path}): {e}")
@@ -210,6 +211,7 @@ class XiaohongshuAccountManager:
 
     def ensure_initialized(self) -> None:
         """若尚未建立 accounts.json，自动从现有 cookies.json 初始化迁移第一条账号数据"""
+        self.accounts_dir.mkdir(parents=True, exist_ok=True)
         if self.accounts_file.exists():
             return
 
@@ -386,12 +388,29 @@ class XiaohongshuAccountManager:
 
     # ---------------- 扫码添加新账号 ----------------
 
+    def _restore_backup_cookies(self, restart_mcp: bool = True) -> None:
+        """当扫码新增失败或取消时，自动恢复此前备份的活跃账号 cookies.json，避免掉登录。"""
+        if not self.backup_cookies_file.exists():
+            return
+        backup_data = self._read_json_file(self.backup_cookies_file)
+        if backup_data:
+            self.write_active_cookies(backup_data)
+        try:
+            self.backup_cookies_file.unlink()
+        except Exception:
+            pass
+        if restart_mcp and mcp_manager.is_running():
+            try:
+                mcp_manager.restart()
+            except Exception as exc:
+                logger.warning(f"恢复备份 Cookie 后重启 MCP 失败: {exc}")
+
     async def start_add_account(self) -> Dict[str, Any]:
         """
         开始扫码添加新账号流程：
         1. 备份当前活跃账号凭证。
         2. 写入临时空 Cookie 文件，并重启/重置 MCP 使其呈现未登录状态。
-        3. 调用 MCP 的 get_login_qrcode 获取全新登录二维码。
+        3. 调用 MCP 的 get_login_qrcode 获取全新登录二维码；任一步失败均自动恢复原备份 Cookie。
         """
         self.ensure_initialized()
 
@@ -411,21 +430,26 @@ class XiaohongshuAccountManager:
         self.write_active_cookies(empty_cookies)
 
         # 3. 确保 MCP 重启以释放上一个账号会话
-        if mcp_manager.is_running():
-            mcp_manager.restart()
-        else:
-            mcp_manager.ensure_running()
+        try:
+            started = mcp_manager.restart() if mcp_manager.is_running() else mcp_manager.ensure_running()
+            if not started:
+                self._restore_backup_cookies(restart_mcp=False)
+                return {"success": False, "error": "xiaohongshu-mcp 服务未能启动，已自动恢复原登录凭证"}
+        except Exception as e:
+            logger.error(f"启动/重启 MCP 异常，恢复原 Cookie 备份: {e}")
+            self._restore_backup_cookies(restart_mcp=False)
+            return {"success": False, "error": str(e)}
 
         # 4. 请求登录二维码
         try:
             result = await mcp_manager.call_tool("get_login_qrcode")
-            # 兼容 structuredContent 或直接返回
             qrcode = result.get("qrcode")
             if not qrcode and isinstance(result.get("image"), dict):
                 qrcode = result["image"].get("data_url")
 
             if not qrcode:
                 error_msg = str(result.get("error") or result.get("message") or "获取登录二维码失败")
+                self._restore_backup_cookies(restart_mcp=True)
                 return {"success": False, "error": error_msg}
 
             return {
@@ -435,7 +459,8 @@ class XiaohongshuAccountManager:
                 "message": result.get("message") or "请使用手机小红书 App 扫描二维码添加账号",
             }
         except Exception as e:
-            logger.error(f"获取登录二维码异常: {e}")
+            logger.error(f"获取登录二维码异常，已自动恢复原 Cookie 备份: {e}")
+            self._restore_backup_cookies(restart_mcp=True)
             return {"success": False, "error": str(e)}
 
     def check_add_status(self) -> Dict[str, Any]:
@@ -817,5 +842,10 @@ class XiaohongshuAccountManager:
         }
 
 
-# 全局单例
-account_manager = XiaohongshuAccountManager()
+# 全局单例（延迟初始化，避免模块导入期产生文件系统写入副作用）
+account_manager = XiaohongshuAccountManager(defer_init=True)
+
+
+def get_account_manager() -> XiaohongshuAccountManager:
+    """获取全局小红书多账号管理器单例。"""
+    return account_manager

@@ -12,6 +12,7 @@
 
 import json
 import logging
+import uuid
 from flask import Blueprint, request, Response, stream_with_context
 
 from backend.application.services import (
@@ -19,6 +20,7 @@ from backend.application.services import (
     get_provider_config_service,
 )
 from backend.interfaces.http import json_response
+from backend.utils.path_safety import get_concepts_output_dir, validate_safe_id
 from backend.application.skills.concept import (
     ConceptAnalyzeSkill,
     ConceptMapSkill,
@@ -32,13 +34,31 @@ from backend.application.skills.concept.generate import GenerateInput
 from backend.application.pipelines import ConceptPipeline
 
 logger = logging.getLogger(__name__)
-provider_config_service = get_provider_config_service()
-concept_history_app_service = get_concept_history_application_service()
+provider_config_service = None
+concept_history_app_service = None
 
 
 def _get_provider_configs():
     """获取服务商配置"""
-    return provider_config_service.build_provider_bundle(logger=logger, swallow_errors=True)
+    svc = provider_config_service or get_provider_config_service()
+    return svc.build_provider_bundle(logger=logger, swallow_errors=True)
+
+
+def _get_concept_history_service():
+    """延迟获取概念历史服务，确保测试隔离和热重载生效。"""
+    return concept_history_app_service or get_concept_history_application_service()
+
+
+def _resolve_concept_generate_output_dir(data: dict) -> tuple[str, str]:
+    """禁止接收任意 output_dir，统一按校验后的 task_id 推导安全输出目录。"""
+    if "output_dir" in data and data.get("output_dir") is not None:
+        raise ValueError("不支持自定义 output_dir 参数，请使用 task_id")
+    raw_task_id = data.get("task_id")
+    if raw_task_id is None or not str(raw_task_id).strip():
+        task_id = f"concept_{uuid.uuid4().hex[:8]}"
+    else:
+        task_id = validate_safe_id(str(raw_task_id), "task_id")
+    return task_id, str(get_concepts_output_dir(task_id))
 
 
 def create_concept_blueprint():
@@ -197,13 +217,13 @@ def create_concept_blueprint():
         }
         """
         try:
-            data = request.get_json()
-            if not data:
+            data = request.get_json(silent=True)
+            if not isinstance(data, dict) or not data:
                 return json_response({"success": False, "error": "请求体不能为空"}, 400)
 
             designs = data.get('designs', data)
             style = data.get('style', 'blueprint')
-            output_dir = data.get('output_dir', 'output/concepts/default')
+            task_id, output_dir = _resolve_concept_generate_output_dir(data)
 
             config = _get_provider_configs()
             skill = ConceptGenerateSkill(config=config, style=style)
@@ -215,11 +235,14 @@ def create_concept_blueprint():
 
             return json_response({
                 "success": result.success,
+                "task_id": task_id,
                 "data": result.data,
                 "message": result.message,
                 "error": result.error
             }, 200)
 
+        except ValueError as e:
+            return json_response({"success": False, "error": str(e)}, 400)
         except Exception as e:
             logger.exception(f"生成失败: {e}")
             return json_response({"success": False, "error": str(e)}, 500)
@@ -234,13 +257,13 @@ def create_concept_blueprint():
         Response: Server-Sent Events
         """
         try:
-            data = request.get_json()
-            if not data:
+            data = request.get_json(silent=True)
+            if not isinstance(data, dict) or not data:
                 return json_response({"success": False, "error": "请求体不能为空"}, 400)
 
             designs = data.get('designs', data)
             style = data.get('style', 'blueprint')
-            output_dir = data.get('output_dir', 'output/concepts/default')
+            _task_id, output_dir = _resolve_concept_generate_output_dir(data)
 
             def generate_events():
                 config = _get_provider_configs()
@@ -273,6 +296,8 @@ def create_concept_blueprint():
                 }
             )
 
+        except ValueError as e:
+            return json_response({"success": False, "error": str(e)}, 400)
         except Exception as e:
             logger.exception(f"初始化失败: {e}")
             return json_response({"success": False, "error": str(e)}, 500)
@@ -416,7 +441,7 @@ def create_concept_blueprint():
             page_size = request.args.get('page_size', 20, type=int)
             status = request.args.get('status', None)
 
-            result = concept_history_app_service.list_history(
+            result = _get_concept_history_service().list_history(
                 page=page,
                 page_size=page_size,
                 status=status,
@@ -448,7 +473,8 @@ def create_concept_blueprint():
         }
         """
         try:
-            record = concept_history_app_service.get_history_detail(record_id)
+            safe_record_id = validate_safe_id(record_id, "record_id")
+            record = _get_concept_history_service().get_history_detail(safe_record_id)
 
             if not record:
                 return json_response({"success": False, "error": "记录不存在"}, 404)
@@ -458,6 +484,8 @@ def create_concept_blueprint():
                 "data": record
             }, 200)
 
+        except ValueError as e:
+            return json_response({"success": False, "error": str(e)}, 400)
         except Exception as e:
             logger.exception(f"获取历史详情失败: {e}")
             return json_response({"success": False, "error": str(e)}, 500)
@@ -473,13 +501,16 @@ def create_concept_blueprint():
         }
         """
         try:
-            success = concept_history_app_service.delete_history(record_id)
+            safe_record_id = validate_safe_id(record_id, "record_id")
+            success = _get_concept_history_service().delete_history(safe_record_id)
 
             if not success:
                 return json_response({"success": False, "error": "删除失败或记录不存在"}, 404)
 
             return json_response({"success": True}, 200)
 
+        except ValueError as e:
+            return json_response({"success": False, "error": str(e)}, 400)
         except Exception as e:
             logger.exception(f"删除历史记录失败: {e}")
             return json_response({"success": False, "error": str(e)}, 500)
@@ -501,7 +532,7 @@ def create_concept_blueprint():
         }
         """
         try:
-            result = concept_history_app_service.repair_history()
+            result = _get_concept_history_service().repair_history()
             return json_response({"success": True, "data": result}, 200)
         except Exception as e:
             logger.exception(f"修复历史记录失败: {e}")

@@ -3,21 +3,22 @@
 from __future__ import annotations
 
 import html
+import ipaddress
 import logging
 import re
+import socket
 from typing import Any, Dict, Optional, Tuple
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 from xml.etree import ElementTree as ET
 
 import requests
-import urllib3
-from urllib3.exceptions import InsecureRequestWarning
 
 from backend.domain.ports import SearchProviderPort
 
 logger = logging.getLogger(__name__)
 
-urllib3.disable_warnings(InsecureRequestWarning)
+MAX_FETCH_BYTES = 5 * 1024 * 1024  # 限制网页响应体最大 5MB
+MAX_REDIRECTS = 5
 
 DEFAULT_FIRECRAWL_BASE_URL = "https://api.firecrawl.dev"
 DEFAULT_EXA_BASE_URL = "https://api.exa.ai"
@@ -33,8 +34,72 @@ REQUEST_HEADERS = {
 }
 
 
+def _is_blocked_ip(ip_obj: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    """判断 IP 是否属于内网、回环、链路本地或保留地址。"""
+    if isinstance(ip_obj, ipaddress.IPv6Address) and ip_obj.ipv4_mapped is not None:
+        ip_obj = ip_obj.ipv4_mapped
+    return (
+        ip_obj.is_private
+        or ip_obj.is_loopback
+        or ip_obj.is_link_local
+        or ip_obj.is_multicast
+        or ip_obj.is_reserved
+        or ip_obj.is_unspecified
+    )
+
+
+def validate_public_http_url(url: str) -> str:
+    """校验目标 URL 为合法公网 http/https 地址，阻断内网/回环 SSRF。"""
+    try:
+        parsed = urlparse(url)
+    except Exception as exc:
+        raise ValueError("URL 格式无效") from exc
+
+    if parsed.scheme not in ("http", "https") or not parsed.netloc or not parsed.hostname:
+        raise ValueError("仅支持有效的 http/https URL")
+
+    hostname = parsed.hostname.strip().lower().rstrip(".")
+    if hostname in {"localhost", "localhost.localdomain"} or hostname.endswith(".localhost") or hostname.endswith(".local"):
+        raise ValueError("禁止抓取本地或内网地址")
+
+    # 1) 若主机名本身是 IP 字面量，直接校验
+    try:
+        ip_literal = ipaddress.ip_address(hostname)
+    except ValueError:
+        ip_literal = None
+
+    if ip_literal is not None:
+        if _is_blocked_ip(ip_literal):
+            raise ValueError("禁止抓取私网或回环 IP 地址")
+        return url
+
+    # 2) 解析 DNS 校验全部返回地址，阻断 DNS 指向内网
+    try:
+        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+        addr_infos = socket.getaddrinfo(hostname, port, type=socket.SOCK_STREAM)
+    except socket.gaierror as exc:
+        raise ValueError(f"无法解析目标主机: {hostname}") from exc
+
+    if not addr_infos:
+        raise ValueError(f"无法解析目标主机: {hostname}")
+
+    for info in addr_infos:
+        sockaddr = info[4]
+        if not sockaddr:
+            continue
+        ip_str = sockaddr[0]
+        try:
+            resolved_ip = ipaddress.ip_address(ip_str)
+        except ValueError:
+            continue
+        if _is_blocked_ip(resolved_ip):
+            raise ValueError("禁止抓取解析到私网或回环地址的目标")
+
+    return url
+
+
 def is_valid_http_url(url: str) -> bool:
-    """校验 URL 是否是 http/https。"""
+    """校验 URL 是否是合法 http/https。"""
     try:
         parsed = urlparse(url)
         return parsed.scheme in ("http", "https") and bool(parsed.netloc)
@@ -93,22 +158,61 @@ def _extract_title_from_html(raw_html: str) -> str:
 
 def _fetch_page_content(url: str, timeout: int = 20) -> Tuple[str, str]:
     """
-    直接抓取网页并提取文本。
-
-    Returns:
-        (title, content)
+    安全抓取网页并提取文本：
+    - 严格拦截私网/回环 SSRF（含重定向逐跳校验）
+    - 保持 SSL 证书校验（绝不静默 verify=False）
+    - 流式读取响应体，严格限制 5MB 上限
     """
+    current_url = validate_public_http_url(url)
+    response: Optional[requests.Response] = None
+
+    for _ in range(MAX_REDIRECTS + 1):
+        resp = requests.get(
+            current_url,
+            headers=REQUEST_HEADERS,
+            timeout=timeout,
+            stream=True,
+            allow_redirects=False,
+        )
+        if resp.status_code in {301, 302, 303, 307, 308} and resp.headers.get("Location"):
+            next_url = urljoin(current_url, resp.headers["Location"])
+            resp.close()
+            current_url = validate_public_http_url(next_url)
+            continue
+        response = resp
+        break
+
+    if response is None:
+        raise ValueError("网页重定向次数过多")
+
     try:
-        response = requests.get(url, headers=REQUEST_HEADERS, timeout=timeout)
-    except requests.exceptions.SSLError:
-        logger.warning(f"网页证书校验失败，已回退不校验证书抓取: {url}")
-        response = requests.get(url, headers=REQUEST_HEADERS, timeout=timeout, verify=False)
-    response.raise_for_status()
+        response.raise_for_status()
+        content_length = response.headers.get("Content-Length")
+        if content_length:
+            try:
+                if int(content_length) > MAX_FETCH_BYTES:
+                    raise ValueError("目标网页体积超过 5MB 安全限制")
+            except ValueError as exc:
+                if "5MB" in str(exc):
+                    raise
 
-    content_type = (response.headers.get("Content-Type") or "").lower()
-    response.encoding = response.encoding or response.apparent_encoding or "utf-8"
+        chunks: list[bytes] = []
+        total_read = 0
+        for chunk in response.iter_content(chunk_size=65536):
+            if not chunk:
+                continue
+            total_read += len(chunk)
+            if total_read > MAX_FETCH_BYTES:
+                raise ValueError("目标网页体积超过 5MB 安全限制")
+            chunks.append(chunk)
 
-    body = response.text or ""
+        raw_bytes = b"".join(chunks)
+        content_type = (response.headers.get("Content-Type") or "").lower()
+        encoding = response.encoding or response.apparent_encoding or "utf-8"
+        body = raw_bytes.decode(encoding, errors="replace")
+    finally:
+        response.close()
+
     if "html" in content_type or "<html" in body.lower():
         title = _extract_title_from_html(body)
         content = _clean_html_to_text(body)
@@ -611,7 +715,11 @@ def get_search_provider(provider_type: str) -> BaseSearchProvider:
 
 
 def scrape_with_provider(url: str, provider_config: Dict[str, Any]) -> Dict[str, Any]:
-    """使用指定 provider 配置抓取网页。"""
+    """使用指定 provider 配置抓取网页（入口先做公网 URL SSRF 校验）。"""
+    try:
+        validate_public_http_url(url)
+    except ValueError as exc:
+        return {"success": False, "error": str(exc)}
     provider_type = (provider_config.get("type") or "").strip().lower()
     provider = get_search_provider(provider_type)
     return provider.scrape(url, provider_config)

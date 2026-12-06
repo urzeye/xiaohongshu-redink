@@ -24,6 +24,8 @@ from backend.infrastructure.history import (
     HistoryStorageAdapterProtocol,
     create_history_storage_adapter,
 )
+from backend.utils.file_utils import atomic_write_json, locked_path
+from backend.utils.path_safety import resolve_within, validate_safe_id
 
 logger = logging.getLogger(__name__)
 
@@ -124,49 +126,28 @@ class HistoryService:
         return self.storage_mode in {STORAGE_MODE_DATABASE, "sqlalchemy", "db"}
 
     def _init_index(self) -> None:
-        """
-        初始化索引文件
-
-        如果索引文件不存在，则创建一个空索引
-        """
-        if not os.path.exists(self.index_file):
-            with open(self.index_file, "w", encoding="utf-8") as f:
-                json.dump({"records": []}, f, ensure_ascii=False, indent=2)
+        """初始化索引文件（持锁 + 原子写）。"""
+        with locked_path(self.index_file):
+            if not os.path.exists(self.index_file):
+                atomic_write_json(self.index_file, {"records": []})
 
     def _load_index(self) -> Dict:
-        """
-        加载索引文件
-
-        Returns:
-            Dict: 索引数据，包含 records 列表
-        """
-        try:
-            with open(self.index_file, "r", encoding="utf-8") as f:
-                return json.load(f)
-        except Exception:
-            return {"records": []}
+        """加载索引文件。"""
+        with locked_path(self.index_file):
+            try:
+                with open(self.index_file, "r", encoding="utf-8") as f:
+                    return json.load(f)
+            except Exception:
+                return {"records": []}
 
     def _save_index(self, index: Dict) -> None:
-        """
-        保存索引文件
-
-        Args:
-            index: 索引数据
-        """
-        with open(self.index_file, "w", encoding="utf-8") as f:
-            json.dump(index, f, ensure_ascii=False, indent=2)
+        """原子保存索引文件。"""
+        atomic_write_json(self.index_file, index)
 
     def _get_record_path(self, record_id: str) -> str:
-        """
-        获取历史记录文件路径
-
-        Args:
-            record_id: 记录 ID
-
-        Returns:
-            str: 记录文件的完整路径
-        """
-        return os.path.join(self.history_dir, f"{record_id}.json")
+        """获取经安全校验的历史记录文件路径，防止路径穿越。"""
+        safe_id = validate_safe_id(record_id, "record_id")
+        return str(resolve_within(self.history_dir, f"{safe_id}.json"))
 
     def create_record(
         self,
@@ -264,24 +245,26 @@ class HistoryService:
             "thumbnail": None  # 初始无缩略图
         }
 
-        # 保存完整记录到独立文件
-        record_path = self._get_record_path(record_id)
-        with open(record_path, "w", encoding="utf-8") as f:
-            json.dump(record, f, ensure_ascii=False, indent=2)
+        if task_id is not None and str(task_id).strip():
+            task_id = validate_safe_id(str(task_id), "task_id")
 
-        # 更新索引（用于快速列表查询）
-        index = self._load_index()
-        index["records"].insert(0, {
-            "id": record_id,
-            "title": topic,
-            "created_at": now,
-            "updated_at": now,
-            "status": RecordStatus.DRAFT,  # 索引中也记录状态
-            "thumbnail": None,
-            "page_count": len(outline.get("pages", [])),  # 预期页数
-            "task_id": task_id
-        })
-        self._save_index(index)
+        # 保存完整记录到独立文件并原子更新索引（持锁防并发 Lost Update）
+        record_path = self._get_record_path(record_id)
+        with locked_path(self.index_file):
+            atomic_write_json(record_path, record)
+
+            index = self._load_index()
+            index["records"].insert(0, {
+                "id": record_id,
+                "title": topic,
+                "created_at": now,
+                "updated_at": now,
+                "status": RecordStatus.DRAFT,
+                "thumbnail": None,
+                "page_count": len(outline.get("pages", [])),
+                "task_id": task_id
+            })
+            self._save_index(index)
 
         return record_id
 
@@ -529,67 +512,48 @@ class HistoryService:
         thumbnail: Optional[str] = None,
         content: Optional[Dict] = None
     ) -> bool:
-        """本地模式：更新历史记录"""
-        # 获取现有记录
-        record = self._get_record_local(record_id)
-        if not record:
-            return False
+        """本地模式：更新历史记录（全程持锁 + 原子写防并发 Lost Update）。"""
+        if isinstance(images, dict) and images.get("task_id"):
+            validate_safe_id(str(images["task_id"]), "task_id")
 
-        # 更新时间戳
-        now = datetime.now().isoformat()
-        record["updated_at"] = now
+        with locked_path(self.index_file):
+            record = self._get_record_local(record_id)
+            if not record:
+                return False
 
-        # 更新大纲内容（支持修改大纲）
-        if outline is not None:
-            record["outline"] = outline
+            now = datetime.now().isoformat()
+            record["updated_at"] = now
 
-        # 更新图片信息
-        if images is not None:
-            record["images"] = images
+            if outline is not None:
+                record["outline"] = outline
+            if images is not None:
+                record["images"] = images
+            if status is not None:
+                record["status"] = status
+            if thumbnail is not None:
+                record["thumbnail"] = thumbnail
+            if content is not None:
+                record["content"] = _normalize_content(content)
 
-        # 更新状态（状态流转）
-        if status is not None:
-            record["status"] = status
+            record_path = self._get_record_path(record_id)
+            atomic_write_json(record_path, record)
 
-        # 更新缩略图
-        if thumbnail is not None:
-            record["thumbnail"] = thumbnail
+            index = self._load_index()
+            for idx_record in index["records"]:
+                if idx_record["id"] == record_id:
+                    idx_record["updated_at"] = now
+                    if status:
+                        idx_record["status"] = status
+                    if thumbnail:
+                        idx_record["thumbnail"] = thumbnail
+                    if outline:
+                        idx_record["page_count"] = len(outline.get("pages", []))
+                    if images is not None and images.get("task_id"):
+                        idx_record["task_id"] = images.get("task_id")
+                    break
 
-        # 更新内容（标题/文案/标签）
-        if content is not None:
-            record["content"] = _normalize_content(content)
-
-        # 保存完整记录
-        record_path = self._get_record_path(record_id)
-        with open(record_path, "w", encoding="utf-8") as f:
-            json.dump(record, f, ensure_ascii=False, indent=2)
-
-        # 同步更新索引
-        index = self._load_index()
-        for idx_record in index["records"]:
-            if idx_record["id"] == record_id:
-                idx_record["updated_at"] = now
-
-                # 更新状态
-                if status:
-                    idx_record["status"] = status
-
-                # 更新缩略图
-                if thumbnail:
-                    idx_record["thumbnail"] = thumbnail
-
-                # 更新页数（如果大纲被修改）
-                if outline:
-                    idx_record["page_count"] = len(outline.get("pages", []))
-
-                # 更新任务 ID
-                if images is not None and images.get("task_id"):
-                    idx_record["task_id"] = images.get("task_id")
-
-                break
-
-        self._save_index(index)
-        return True
+            self._save_index(index)
+            return True
 
     def add_publish_record(
         self,
@@ -600,56 +564,112 @@ class HistoryService:
         post_url: str = "",
         published_at: Optional[str] = None
     ) -> bool:
-        """记录发布信息到历史记录"""
+        """记录发布信息到历史记录（统一委托给当前存储适配器，支持 local/database/supabase）。"""
+        return self.storage_adapter.add_publish_record(
+            record_id,
+            account_id=account_id,
+            account_name=account_name,
+            account_alias=account_alias,
+            post_url=post_url,
+            published_at=published_at,
+        )
+
+    def _add_publish_record_local(
+        self,
+        record_id: str,
+        account_id: str = "",
+        account_name: str = "",
+        account_alias: str = "",
+        post_url: str = "",
+        published_at: Optional[str] = None
+    ) -> bool:
+        """本地模式：记录发布信息到历史记录（持锁 + 原子写）。"""
         now = published_at or datetime.now().isoformat()
-        record = self._get_record_local(record_id)
-        if not record:
+        with locked_path(self.index_file):
+            record = self._get_record_local(record_id)
+            if not record:
+                return False
+
+            if "publish_info" not in record or not isinstance(record.get("publish_info"), dict):
+                record["publish_info"] = {
+                    "is_published": False,
+                    "last_published_at": None,
+                    "records": []
+                }
+
+            pub_list = record["publish_info"].setdefault("records", [])
+            entry = {
+                "account_id": str(account_id or ""),
+                "account_name": str(account_name or "当前账号"),
+                "account_alias": str(account_alias or ""),
+                "post_url": str(post_url or ""),
+                "published_at": now
+            }
+            pub_list.append(entry)
+            record["publish_info"]["is_published"] = True
+            record["publish_info"]["last_published_at"] = now
+
+            record_path = self._get_record_path(record_id)
+            atomic_write_json(record_path, record)
+
+            index = self._load_index()
+            display_label = str(account_alias or account_name or "小红书账号").strip()
+            for r in index.get("records", []):
+                if r.get("id") == record_id:
+                    r["is_published"] = True
+                    r["last_published_at"] = now
+                    accs = r.get("published_accounts")
+                    if not isinstance(accs, list):
+                        accs = []
+                    if display_label and display_label not in accs:
+                        accs.append(display_label)
+                    r["published_accounts"] = accs
+                    if post_url:
+                        r["post_url"] = str(post_url)
+                    r["publish_info"] = record["publish_info"]
+                    break
+
+            self._save_index(index)
+            return True
+
+    def _add_publish_record_supabase(
+        self,
+        record_id: str,
+        account_id: str = "",
+        account_name: str = "",
+        account_alias: str = "",
+        post_url: str = "",
+        published_at: Optional[str] = None
+    ) -> bool:
+        """Supabase 模式：记录发布信息到历史记录。"""
+        from backend.utils.supabase_client import get_history_record as sb_get
+        from backend.utils.supabase_client import update_history_record as sb_update
+
+        now = published_at or datetime.now().isoformat()
+        existing = sb_get(record_id)
+        if not existing.get("success") or not existing.get("record"):
             return False
 
-        if "publish_info" not in record or not isinstance(record.get("publish_info"), dict):
-            record["publish_info"] = {
-                "is_published": False,
-                "last_published_at": None,
-                "records": []
-            }
-
-        pub_list = record["publish_info"].setdefault("records", [])
-        entry = {
+        raw_record = existing["record"]
+        publish_info = raw_record.get("publish_info")
+        if not isinstance(publish_info, dict):
+            publish_info = {"is_published": False, "last_published_at": None, "records": []}
+        records = publish_info.setdefault("records", [])
+        records.append({
             "account_id": str(account_id or ""),
             "account_name": str(account_name or "当前账号"),
             "account_alias": str(account_alias or ""),
             "post_url": str(post_url or ""),
-            "published_at": now
-        }
-        pub_list.append(entry)
-        record["publish_info"]["is_published"] = True
-        record["publish_info"]["last_published_at"] = now
+            "published_at": now,
+        })
+        publish_info["is_published"] = True
+        publish_info["last_published_at"] = now
 
-        # 写回详情文件
-        record_path = self._get_record_path(record_id)
-        with open(record_path, "w", encoding="utf-8") as f:
-            json.dump(record, f, ensure_ascii=False, indent=2)
-
-        # 同步写回索引文件
-        index = self._load_index()
-        display_label = str(account_alias or account_name or "小红书账号").strip()
-        for r in index.get("records", []):
-            if r.get("id") == record_id:
-                r["is_published"] = True
-                r["last_published_at"] = now
-                accs = r.get("published_accounts")
-                if not isinstance(accs, list):
-                    accs = []
-                if display_label and display_label not in accs:
-                    accs.append(display_label)
-                r["published_accounts"] = accs
-                if post_url:
-                    r["post_url"] = str(post_url)
-                r["publish_info"] = record["publish_info"]
-                break
-
-        self._save_index(index)
-        return True
+        res = sb_update(record_id, {"publish_info": publish_info})
+        if res.get("success"):
+            return True
+        logger.warning(f"Supabase 更新 publish_info 失败（可能缺少 publish_info 列）: record_id={record_id}")
+        return False
 
     def delete_record(self, record_id: str) -> bool:
         """
@@ -676,36 +696,39 @@ class HistoryService:
         return result.get("success", False)
 
     def _delete_record_local(self, record_id: str) -> bool:
-        """本地模式：删除历史记录"""
-        record = self._get_record_local(record_id)
-        if not record:
-            return False
+        """本地模式：删除历史记录（含路径安全校验，防止任意目录删除）。"""
+        with locked_path(self.index_file):
+            record = self._get_record_local(record_id)
+            if not record:
+                return False
 
-        # 删除关联的任务图片目录
-        if record.get("images") and record["images"].get("task_id"):
-            task_id = record["images"]["task_id"]
-            task_dir = os.path.join(self.history_dir, task_id)
-            if os.path.exists(task_dir) and os.path.isdir(task_dir):
+            # 删除关联的任务图片目录（强制安全校验，防止 task_id 路径穿越删除历史根目录外目录）
+            if record.get("images") and record["images"].get("task_id"):
+                raw_task_id = str(record["images"]["task_id"])
                 try:
-                    import shutil
-                    shutil.rmtree(task_dir)
-                    logger.info(f"已删除任务目录: {task_dir}")
+                    safe_task_id = validate_safe_id(raw_task_id, "task_id")
+                    base_dir = Path(self.history_dir).resolve()
+                    task_dir_path = resolve_within(base_dir, safe_task_id)
+                    if task_dir_path != base_dir and task_dir_path.exists() and task_dir_path.is_dir():
+                        import shutil
+                        shutil.rmtree(task_dir_path)
+                        logger.info(f"已删除任务目录: {task_dir_path}")
+                except ValueError as sec_err:
+                    logger.warning(f"跳过非法 task_id 目录删除: task_id={raw_task_id}, err={sec_err}")
                 except Exception as e:
-                    logger.error(f"删除任务目录失败: {task_dir}, {e}")
+                    logger.error(f"删除任务目录失败: task_id={raw_task_id}, {e}")
 
-        # 删除记录 JSON 文件
-        record_path = self._get_record_path(record_id)
-        try:
-            os.remove(record_path)
-        except Exception:
-            return False
+            record_path = self._get_record_path(record_id)
+            try:
+                os.remove(record_path)
+            except Exception:
+                return False
 
-        # 从索引中移除
-        index = self._load_index()
-        index["records"] = [r for r in index["records"] if r["id"] != record_id]
-        self._save_index(index)
+            index = self._load_index()
+            index["records"] = [r for r in index["records"] if r["id"] != record_id]
+            self._save_index(index)
 
-        return True
+            return True
 
     def list_records(
         self,
@@ -917,7 +940,8 @@ class HistoryService:
                 "error": "仅本地存储模式支持扫描任务目录同步图片"
             }
 
-        task_dir = os.path.join(self.history_dir, task_id)
+        safe_task_id = validate_safe_id(task_id, "task_id")
+        task_dir = str(resolve_within(self.history_dir, safe_task_id))
 
         if not os.path.exists(task_dir) or not os.path.isdir(task_dir):
             return {

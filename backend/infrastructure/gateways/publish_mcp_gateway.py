@@ -47,7 +47,7 @@ class McpPublishGateway(PublishGatewayPort):
         return {
             "success": started,
             "running": started,
-            "message": "VibeSurf 服务已启动" if started else "VibeSurf 服务启动失败，请检查本地环境",
+            "message": "xiaohongshu-mcp 服务已启动" if started else "xiaohongshu-mcp 服务启动失败，请检查本地环境",
             **status
         }
 

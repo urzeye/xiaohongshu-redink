@@ -1,7 +1,7 @@
 """API 认证与回环放行中间件测试。"""
 
-from flask import Flask, jsonify
 from backend.middleware import authenticate_request
+from flask import Flask, jsonify
 
 
 def create_test_app():

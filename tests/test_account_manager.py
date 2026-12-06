@@ -1,8 +1,7 @@
 import json
-import pytest
-from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
+import pytest
 from backend.infrastructure.services.account_manager import XiaohongshuAccountManager
 
 
@@ -193,8 +192,8 @@ def test_delete_account(mock_env):
 
 
 def test_publish_account_routes(monkeypatch):
-    from flask import Flask
     from backend.routes.publish_routes import create_publish_blueprint
+    from flask import Flask
 
     app = Flask(__name__)
     app.register_blueprint(create_publish_blueprint(), url_prefix="/api")

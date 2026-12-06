@@ -119,8 +119,16 @@ class RedBookPipeline(BasePipeline):
         )
 
         try:
+            def _is_cancelled() -> bool:
+                return self._status == PipelineStatus.CANCELLED
+
             # ===== Step 1: 大纲生成 =====
             outline_skill = self.get_skill('outline')
+            if _is_cancelled():
+                self._context.end_time = time.time()
+                yield PipelineEvent(event="cancelled", metadata={"task_id": task_id})
+                yield PipelineEvent(event="finish", result={"success": False, "cancelled": True, "error": "流水线已取消"})
+                return
             if outline_skill and not self._should_skip_skill('outline'):
                 yield PipelineEvent(
                     event="progress",
@@ -165,6 +173,11 @@ class RedBookPipeline(BasePipeline):
                 )
 
             # ===== Step 2: 内容生成 =====
+            if _is_cancelled():
+                self._context.end_time = time.time()
+                yield PipelineEvent(event="cancelled", metadata={"task_id": task_id})
+                yield PipelineEvent(event="finish", result={"success": False, "cancelled": True, "error": "流水线已取消"})
+                return
             content_skill = self.get_skill('content')
             if content_skill and not self._should_skip_skill('content'):
                 yield PipelineEvent(
@@ -217,6 +230,11 @@ class RedBookPipeline(BasePipeline):
                 )
 
             # ===== Step 3: 图片生成 =====
+            if _is_cancelled():
+                self._context.end_time = time.time()
+                yield PipelineEvent(event="cancelled", metadata={"task_id": task_id})
+                yield PipelineEvent(event="finish", result={"success": False, "cancelled": True, "error": "流水线已取消"})
+                return
             image_skill = self.get_skill('generate_image')
             if image_skill and not self._should_skip_skill('generate_image'):
                 yield PipelineEvent(
@@ -239,6 +257,11 @@ class RedBookPipeline(BasePipeline):
 
                 # 转发图片生成的流式事件
                 for img_event in image_skill.run_stream(image_input):
+                    if _is_cancelled():
+                        self._context.end_time = time.time()
+                        yield PipelineEvent(event="cancelled", step=3, skill="generate_image", metadata={"task_id": task_id})
+                        yield PipelineEvent(event="finish", result={"success": False, "cancelled": True, "error": "流水线已取消"})
+                        return
                     event_type = img_event.get('event', '')
 
                     if event_type == 'progress':

@@ -11,7 +11,34 @@ from backend.application.services import get_publish_application_service
 from backend.interfaces.http import json_response
 
 logger = logging.getLogger(__name__)
-publish_application_service = get_publish_application_service()
+publish_application_service = None
+
+
+def _get_publish_service():
+    """延迟获取发布应用服务，避免导入期固化并兼容测试注入。"""
+    return publish_application_service or get_publish_application_service()
+
+
+def _attach_publish_record_to_history(record_id, result: dict) -> None:
+    """发布成功后将账号信息与帖子链接关联写入历史记录。"""
+    if not record_id or not result.get("success"):
+        return
+    try:
+        from backend.application.services import get_history_application_service
+        from backend.infrastructure.services.account_manager import account_manager
+
+        active_acc = account_manager.get_active_account()
+        active_dict = active_acc if isinstance(active_acc, dict) else {}
+        history_svc = get_history_application_service()
+        history_svc.add_publish_record(
+            record_id=str(record_id),
+            account_id=str(active_dict.get("id") or ""),
+            account_name=str(active_dict.get("username") or "当前账号"),
+            account_alias=str(active_dict.get("alias") or ""),
+            post_url=str(result.get("post_url") or ""),
+        )
+    except Exception as err:
+        logger.warning(f"自动关联历史发布记录失败: {err}")
 
 
 def create_publish_blueprint():
@@ -31,7 +58,7 @@ def create_publish_blueprint():
         - url: MCP 服务地址
         """
         try:
-            status = publish_application_service.get_mcp_status()
+            status = _get_publish_service().get_mcp_status()
 
             return json_response({
                 "success": True,
@@ -47,10 +74,10 @@ def create_publish_blueprint():
     @publish_bp.route('/publish/start', methods=['POST'])
     def start_mcp_service():
         """
-        启动 MCP / VibeSurf 服务进程
+        启动 xiaohongshu-mcp 服务进程
         """
         try:
-            result = publish_application_service.start_service()
+            result = _get_publish_service().start_service()
             status_code = 200 if result.get("success") or result.get("running") else 500
             return json_response(result, status_code)
         except Exception as e:
@@ -73,7 +100,7 @@ def create_publish_blueprint():
         - output: 安装日志（截断）
         """
         try:
-            result = publish_application_service.install_mcp_binary()
+            result = _get_publish_service().install_mcp_binary()
             if result.get("success"):
                 status_code = 200
             elif result.get("code") == "install_in_progress":
@@ -106,7 +133,7 @@ def create_publish_blueprint():
         """
         try:
             force = request.args.get('force', 'false').lower() in ('true', '1')
-            result = publish_application_service.check_login(force=force)
+            result = _get_publish_service().check_login(force=force)
 
             return json_response(result, 200)
         except Exception as e:
@@ -125,7 +152,7 @@ def create_publish_blueprint():
         打开小红书登录页面或获取扫码登录二维码
         """
         try:
-            result = publish_application_service.open_login_page()
+            result = _get_publish_service().open_login_page()
 
             return json_response(result, 200)
         except Exception as e:
@@ -141,7 +168,7 @@ def create_publish_blueprint():
         打开小红书创作者服务平台登录窗口/页面
         """
         try:
-            result = publish_application_service.open_creator_login()
+            result = _get_publish_service().open_creator_login()
             return json_response(result, 200)
         except Exception as e:
             logger.error(f"打开创作者中心登录失败: {e}")
@@ -156,7 +183,7 @@ def create_publish_blueprint():
     def list_accounts():
         """获取所有已保存的小红书账号列表"""
         try:
-            result = publish_application_service.list_accounts()
+            result = _get_publish_service().list_accounts()
             return json_response(result, 200)
         except Exception as e:
             logger.error(f"获取账号列表失败: {e}")
@@ -170,7 +197,7 @@ def create_publish_blueprint():
             account_id = data.get("account_id")
             if not account_id:
                 return json_response({"success": False, "error": "请提供目标账号 account_id"}, 400)
-            result = publish_application_service.switch_account(account_id)
+            result = _get_publish_service().switch_account(account_id)
             status_code = 200 if result.get("success") else 400
             return json_response(result, status_code)
         except Exception as e:
@@ -181,7 +208,7 @@ def create_publish_blueprint():
     def start_add_account():
         """开始扫码添加新账号流程"""
         try:
-            result = publish_application_service.start_add_account()
+            result = _get_publish_service().start_add_account()
             status_code = 200 if result.get("success") else 500
             return json_response(result, status_code)
         except Exception as e:
@@ -192,7 +219,7 @@ def create_publish_blueprint():
     def check_add_status():
         """检查扫码添加新账号是否完成"""
         try:
-            result = publish_application_service.check_add_status()
+            result = _get_publish_service().check_add_status()
             return json_response(result, 200)
         except Exception as e:
             logger.error(f"检查添加账号状态失败: {e}")
@@ -202,7 +229,7 @@ def create_publish_blueprint():
     def cancel_add_account():
         """取消扫码添加账号并恢复此前活跃账号"""
         try:
-            result = publish_application_service.cancel_add_account()
+            result = _get_publish_service().cancel_add_account()
             return json_response(result, 200)
         except Exception as e:
             logger.error(f"取消添加账号失败: {e}")
@@ -217,7 +244,7 @@ def create_publish_blueprint():
             alias = data.get("alias")
             if not cookie_input:
                 return json_response({"success": False, "error": "Cookie 输入内容不能为空"}, 400)
-            result = publish_application_service.import_account_cookies(cookie_input, alias)
+            result = _get_publish_service().import_account_cookies(cookie_input, alias)
             status_code = 200 if result.get("success") else 400
             return json_response(result, status_code)
         except Exception as e:
@@ -230,7 +257,7 @@ def create_publish_blueprint():
         try:
             data = request.get_json(silent=True) or {}
             alias = data.get("alias", "")
-            result = publish_application_service.update_account_alias(account_id, alias)
+            result = _get_publish_service().update_account_alias(account_id, alias)
             status_code = 200 if result.get("success") else 400
             return json_response(result, status_code)
         except Exception as e:
@@ -241,7 +268,7 @@ def create_publish_blueprint():
     def delete_account(account_id: str):
         """删除指定账号"""
         try:
-            result = publish_application_service.delete_account(account_id)
+            result = _get_publish_service().delete_account(account_id)
             status_code = 200 if result.get("success") else 400
             return json_response(result, status_code)
         except Exception as e:
@@ -254,7 +281,7 @@ def create_publish_blueprint():
         try:
             data = request.get_json(silent=True) or {}
             account_id = data.get("account_id")
-            result = publish_application_service.refresh_account_status(account_id)
+            result = _get_publish_service().refresh_account_status(account_id)
             return json_response(result, 200)
         except Exception as e:
             logger.error(f"刷新账号状态失败: {e}")
@@ -308,7 +335,7 @@ def create_publish_blueprint():
                 }, 400)
 
             # 执行发布
-            result = publish_application_service.publish(
+            result = _get_publish_service().publish(
                 title=title,
                 content=content,
                 images=images,
@@ -321,23 +348,7 @@ def create_publish_blueprint():
                 return json_response(result, 400)
 
             # 若携带历史记录 ID，自动关联写入发布历史
-            record_id = data.get('record_id')
-            if record_id and result.get('success'):
-                try:
-                    from backend.application.services import get_history_application_service
-                    from backend.infrastructure.services.account_manager import get_account_manager
-                    acc_mgr = get_account_manager()
-                    active_acc = acc_mgr.get_active_account()
-                    history_svc = get_history_application_service()
-                    history_svc.add_publish_record(
-                        record_id=record_id,
-                        account_id=active_acc.id if active_acc else "",
-                        account_name=active_acc.username if active_acc else "当前账号",
-                        account_alias=active_acc.alias if active_acc else "",
-                        post_url=result.get('post_url', '')
-                    )
-                except Exception as err:
-                    logger.warning(f"自动关联历史发布记录失败: {err}")
+            _attach_publish_record_to_history(data.get('record_id'), result)
 
             return json_response(result, 200)
 
@@ -377,7 +388,7 @@ def create_publish_blueprint():
                     "error": "标题、正文和视频路径为必填项"
                 }, 400)
 
-            result = publish_application_service.publish_with_video(
+            result = _get_publish_service().publish_with_video(
                 title=title,
                 content=content,
                 video_path=video_path,
@@ -391,23 +402,7 @@ def create_publish_blueprint():
                 return json_response(result, 400)
 
             # 若携带历史记录 ID，自动关联写入发布历史
-            record_id = data.get('record_id')
-            if record_id and result.get('success'):
-                try:
-                    from backend.application.services import get_history_application_service
-                    from backend.infrastructure.services.account_manager import get_account_manager
-                    acc_mgr = get_account_manager()
-                    active_acc = acc_mgr.get_active_account()
-                    history_svc = get_history_application_service()
-                    history_svc.add_publish_record(
-                        record_id=record_id,
-                        account_id=active_acc.id if active_acc else "",
-                        account_name=active_acc.username if active_acc else "当前账号",
-                        account_alias=active_acc.alias if active_acc else "",
-                        post_url=result.get('post_url', '')
-                    )
-                except Exception as err:
-                    logger.warning(f"自动关联历史发布记录失败: {err}")
+            _attach_publish_record_to_history(data.get('record_id'), result)
 
             return json_response(result, 200)
 
@@ -433,7 +428,7 @@ def create_publish_blueprint():
             page = request.args.get('page', 1, type=int)
             limit = request.args.get('limit', 20, type=int)
 
-            result = publish_application_service.list_posts(page=page, limit=limit)
+            result = _get_publish_service().list_posts(page=page, limit=limit)
 
             return json_response(result, 200)
         except Exception as e:
@@ -458,7 +453,7 @@ def create_publish_blueprint():
             page_size = request.args.get('page_size', 20, type=int)
             status = (request.args.get('status') or '').strip() or None
 
-            result = publish_application_service.list_publish_records(
+            result = _get_publish_service().list_publish_records(
                 page=page,
                 page_size=page_size,
                 status=status,
@@ -490,7 +485,7 @@ def create_publish_blueprint():
                     "error": "搜索关键词不能为空"
                 }, 400)
 
-            result = publish_application_service.search_posts(keyword=keyword, page=page)
+            result = _get_publish_service().search_posts(keyword=keyword, page=page)
 
             return json_response(result, 200)
         except Exception as e:

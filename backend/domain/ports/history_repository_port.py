@@ -37,6 +37,17 @@ class HistoryRepositoryPort(Protocol):
     def delete_record(self, record_id: str) -> bool:
         ...
 
+    def add_publish_record(
+        self,
+        record_id: str,
+        account_id: str = "",
+        account_name: str = "",
+        account_alias: str = "",
+        post_url: str = "",
+        published_at: Optional[str] = None,
+    ) -> bool:
+        ...
+
     def list_records(self, page: int = 1, page_size: int = 20, status: Optional[str] = None) -> Dict[str, Any]:
         ...
 

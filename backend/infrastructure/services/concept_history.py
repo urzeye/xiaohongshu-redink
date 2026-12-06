@@ -20,6 +20,8 @@ from backend.infrastructure.concept_history import (
     ConceptHistoryStorageAdapterProtocol,
     create_concept_history_storage_adapter,
 )
+from backend.utils.file_utils import atomic_write_json, locked_path
+from backend.utils.path_safety import resolve_within, validate_safe_id
 
 logger = logging.getLogger(__name__)
 
@@ -61,27 +63,28 @@ class ConceptHistoryService:
         logger.info(f"概念历史服务初始化，存储目录: {self.history_dir}, 存储模式: {self.storage_mode}")
 
     def _init_index(self) -> None:
-        """初始化索引文件"""
-        if not self.index_file.exists():
-            with open(self.index_file, "w", encoding="utf-8") as f:
-                json.dump({"records": []}, f, ensure_ascii=False, indent=2)
+        """初始化索引文件（持锁 + 原子写）。"""
+        with locked_path(self.index_file):
+            if not self.index_file.exists():
+                atomic_write_json(self.index_file, {"records": []})
 
     def _load_index(self) -> Dict:
-        """加载索引文件"""
-        try:
-            with open(self.index_file, "r", encoding="utf-8") as f:
-                return json.load(f)
-        except Exception:
-            return {"records": []}
+        """加载索引文件。"""
+        with locked_path(self.index_file):
+            try:
+                with open(self.index_file, "r", encoding="utf-8") as f:
+                    return json.load(f)
+            except Exception:
+                return {"records": []}
 
     def _save_index(self, index: Dict) -> None:
-        """保存索引文件"""
-        with open(self.index_file, "w", encoding="utf-8") as f:
-            json.dump(index, f, ensure_ascii=False, indent=2)
+        """原子保存索引文件。"""
+        atomic_write_json(self.index_file, index)
 
     def _get_record_path(self, record_id: str) -> Path:
-        """获取记录文件路径"""
-        return self.history_dir / f"{record_id}.json"
+        """获取经安全校验的记录文件路径。"""
+        safe_id = validate_safe_id(record_id, "record_id")
+        return resolve_within(self.history_dir, f"{safe_id}.json")
 
     def create_record(
         self,
@@ -150,26 +153,25 @@ class ConceptHistoryService:
             }
         }
 
-        # 保存记录文件
+        # 保存记录文件并更新索引（持锁 + 原子写）
         record_path = self._get_record_path(record_id)
-        with open(record_path, "w", encoding="utf-8") as f:
-            json.dump(record, f, ensure_ascii=False, indent=2)
+        with locked_path(self.index_file):
+            atomic_write_json(record_path, record)
 
-        # 更新索引
-        index = self._load_index()
-        index["records"].insert(0, {
-            "id": record_id,
-            "title": title or article[:20],
-            "created_at": now,
-            "updated_at": now,
-            "status": ConceptRecordStatus.IN_PROGRESS,
-            "task_id": task_id,
-            "style": style,
-            "article_preview": article_preview,
-            "thumbnail": None,
-            "image_count": 0
-        })
-        self._save_index(index)
+            index = self._load_index()
+            index["records"].insert(0, {
+                "id": record_id,
+                "title": title or article[:20],
+                "created_at": now,
+                "updated_at": now,
+                "status": ConceptRecordStatus.IN_PROGRESS,
+                "task_id": task_id,
+                "style": style,
+                "article_preview": article_preview,
+                "thumbnail": None,
+                "image_count": 0
+            })
+            self._save_index(index)
 
         logger.info(f"创建概念历史记录: {record_id}")
         return record_id
@@ -263,50 +265,47 @@ class ConceptHistoryService:
         Returns:
             bool: 更新是否成功
         """
-        record = self._get_record_local(record_id)
-        if not record:
-            return False
+        with locked_path(self.index_file):
+            record = self._get_record_local(record_id)
+            if not record:
+                return False
 
-        now = datetime.now().isoformat()
-        record["updated_at"] = now
+            now = datetime.now().isoformat()
+            record["updated_at"] = now
 
-        if title is not None:
-            record["title"] = title
-        if status is not None:
-            record["status"] = status
-        if thumbnail is not None:
-            record["thumbnail"] = thumbnail
-        if image_count is not None:
-            record["image_count"] = image_count
+            if title is not None:
+                record["title"] = title
+            if status is not None:
+                record["status"] = status
+            if thumbnail is not None:
+                record["thumbnail"] = thumbnail
+            if image_count is not None:
+                record["image_count"] = image_count
 
-        # 部分更新 pipeline_data
-        if pipeline_data is not None:
-            for key, value in pipeline_data.items():
-                if key in record["pipeline_data"]:
-                    record["pipeline_data"][key] = value
+            if pipeline_data is not None:
+                for key, value in pipeline_data.items():
+                    if key in record["pipeline_data"]:
+                        record["pipeline_data"][key] = value
 
-        # 保存记录
-        record_path = self._get_record_path(record_id)
-        with open(record_path, "w", encoding="utf-8") as f:
-            json.dump(record, f, ensure_ascii=False, indent=2)
+            record_path = self._get_record_path(record_id)
+            atomic_write_json(record_path, record)
 
-        # 同步更新索引
-        index = self._load_index()
-        for idx_record in index["records"]:
-            if idx_record["id"] == record_id:
-                idx_record["updated_at"] = now
-                if title is not None:
-                    idx_record["title"] = title
-                if status is not None:
-                    idx_record["status"] = status
-                if thumbnail is not None:
-                    idx_record["thumbnail"] = thumbnail
-                if image_count is not None:
-                    idx_record["image_count"] = image_count
-                break
-        self._save_index(index)
+            index = self._load_index()
+            for idx_record in index["records"]:
+                if idx_record["id"] == record_id:
+                    idx_record["updated_at"] = now
+                    if title is not None:
+                        idx_record["title"] = title
+                    if status is not None:
+                        idx_record["status"] = status
+                    if thumbnail is not None:
+                        idx_record["thumbnail"] = thumbnail
+                    if image_count is not None:
+                        idx_record["image_count"] = image_count
+                    break
+            self._save_index(index)
 
-        return True
+            return True
 
     def delete_record(self, record_id: str) -> bool:
         """
@@ -338,40 +337,46 @@ class ConceptHistoryService:
         Returns:
             bool: 删除是否成功
         """
-        record = self._get_record_local(record_id)
-        if not record:
-            return False
+        with locked_path(self.index_file):
+            record = self._get_record_local(record_id)
+            if not record:
+                return False
 
-        # 删除关联的图片目录
-        if record.get("task_id"):
-            task_id = record["task_id"]
-            project_root = Path(os.getenv("REDINK_ROOT") or Path(__file__).parent.parent.parent.parent)
-            out_dir = Path(os.getenv("REDINK_DATA_DIR")) / "output" if os.getenv("REDINK_DATA_DIR") else project_root / "output"
-            task_dir = out_dir / "concepts" / task_id
-            if not task_dir.exists() and (project_root / "output" / "concepts" / task_id).exists():
-                task_dir = project_root / "output" / "concepts" / task_id
-            if task_dir.exists() and task_dir.is_dir():
+            # 删除关联的图片目录（经安全校验防止 task_id 路径穿越）
+            if record.get("task_id"):
+                raw_task_id = str(record["task_id"])
                 try:
-                    shutil.rmtree(task_dir)
-                    logger.info(f"已删除图片目录: {task_dir}")
+                    safe_task_id = validate_safe_id(raw_task_id, "task_id")
+                    project_root = Path(os.getenv("REDINK_ROOT") or Path(__file__).parent.parent.parent.parent)
+                    out_dir = Path(os.getenv("REDINK_DATA_DIR")) / "output" if os.getenv("REDINK_DATA_DIR") else project_root / "output"
+                    concepts_root = (out_dir / "concepts").resolve()
+                    task_dir = resolve_within(concepts_root, safe_task_id)
+                    if not task_dir.exists():
+                        fallback_root = (project_root / "output" / "concepts").resolve()
+                        fallback_dir = resolve_within(fallback_root, safe_task_id)
+                        if fallback_dir.exists():
+                            task_dir = fallback_dir
+                    if task_dir.exists() and task_dir.is_dir():
+                        shutil.rmtree(task_dir)
+                        logger.info(f"已删除图片目录: {task_dir}")
+                except ValueError as sec_err:
+                    logger.warning(f"跳过非法 task_id 目录删除: task_id={raw_task_id}, err={sec_err}")
                 except Exception as e:
-                    logger.error(f"删除图片目录失败: {task_dir}, {e}")
+                    logger.error(f"删除图片目录失败: task_id={raw_task_id}, {e}")
 
-        # 删除记录文件
-        record_path = self._get_record_path(record_id)
-        try:
-            record_path.unlink()
-        except Exception as e:
-            logger.error(f"删除记录文件失败: {record_path}, {e}")
-            return False
+            record_path = self._get_record_path(record_id)
+            try:
+                record_path.unlink()
+            except Exception as e:
+                logger.error(f"删除记录文件失败: {record_path}, {e}")
+                return False
 
-        # 从索引中移除
-        index = self._load_index()
-        index["records"] = [r for r in index["records"] if r["id"] != record_id]
-        self._save_index(index)
+            index = self._load_index()
+            index["records"] = [r for r in index["records"] if r["id"] != record_id]
+            self._save_index(index)
 
-        logger.info(f"删除概念历史记录: {record_id}")
-        return True
+            logger.info(f"删除概念历史记录: {record_id}")
+            return True
 
     def list_records(
         self,
@@ -501,12 +506,15 @@ class ConceptHistoryService:
         if not task_id:
             return False
 
-        # 查找图片目录
+        # 查找图片目录（含安全校验）
+        safe_task_id = validate_safe_id(str(task_id), "task_id")
         project_root = Path(os.getenv("REDINK_ROOT") or Path(__file__).parent.parent.parent.parent)
         out_dir = Path(os.getenv("REDINK_DATA_DIR")) / "output" if os.getenv("REDINK_DATA_DIR") else project_root / "output"
-        task_dir = out_dir / "concepts" / task_id
-        if not task_dir.exists() and (project_root / "output" / "concepts" / task_id).exists():
-            task_dir = project_root / "output" / "concepts" / task_id
+        task_dir = resolve_within(out_dir / "concepts", safe_task_id)
+        if not task_dir.exists():
+            fallback_dir = resolve_within(project_root / "output" / "concepts", safe_task_id)
+            if fallback_dir.exists():
+                task_dir = fallback_dir
 
         if not task_dir.exists():
             logger.warning(f"图片目录不存在: {task_dir}")

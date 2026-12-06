@@ -17,9 +17,15 @@ import requests
 from flask import Blueprint, request, send_file
 from backend.application.services import get_history_application_service
 from backend.interfaces.http import json_response
+from backend.utils.path_safety import validate_safe_id
 
 logger = logging.getLogger(__name__)
-history_application_service = get_history_application_service()
+history_application_service = None
+
+
+def _get_history_service():
+    """延迟获取历史应用服务，兼容测试隔离与动态注入。"""
+    return history_application_service or get_history_application_service()
 
 
 def create_history_blueprint():
@@ -63,7 +69,7 @@ def create_history_blueprint():
         }
         """
         try:
-            data = request.get_json()
+            data = request.get_json(silent=True) or {}
             topic = data.get('topic')
             outline = data.get('outline')
             task_id = data.get('task_id')
@@ -75,13 +81,21 @@ def create_history_blueprint():
                     "error": "参数错误：topic 和 outline 不能为空。\n请提供主题和大纲内容。"
                 }, 400)
 
-            record_id = history_application_service.create_record(topic, outline, task_id, content)
+            if task_id is not None and str(task_id).strip():
+                task_id = validate_safe_id(str(task_id), "task_id")
+
+            record_id = _get_history_service().create_record(topic, outline, task_id, content)
 
             return json_response({
                 "success": True,
                 "record_id": record_id
             }, 200)
 
+        except ValueError as e:
+            return json_response({
+                "success": False,
+                "error": f"参数错误：{e}"
+            }, 400)
         except Exception as e:
             error_msg = str(e)
             return json_response({
@@ -110,7 +124,7 @@ def create_history_blueprint():
             page_size = int(request.args.get('page_size', 20))
             status = request.args.get('status')
 
-            result = history_application_service.list_records(page, page_size, status)
+            result = _get_history_service().list_records(page, page_size, status)
 
             return json_response({
                 "success": True,
@@ -137,12 +151,13 @@ def create_history_blueprint():
         - record: 完整的记录数据
         """
         try:
-            record = history_application_service.get_record(record_id)
+            safe_record_id = validate_safe_id(record_id, "record_id")
+            record = _get_history_service().get_record(safe_record_id)
 
             if not record:
                 return json_response({
                     "success": False,
-                    "error": f"历史记录不存在：{record_id}\n可能原因：记录已被删除或ID错误"
+                    "error": f"历史记录不存在：{safe_record_id}\n可能原因：记录已被删除或ID错误"
                 }, 404)
 
             return json_response({
@@ -150,6 +165,11 @@ def create_history_blueprint():
                 "record": record
             }, 200)
 
+        except ValueError as e:
+            return json_response({
+                "success": False,
+                "error": f"参数错误：{e}"
+            }, 400)
         except Exception as e:
             error_msg = str(e)
             return json_response({
@@ -171,12 +191,18 @@ def create_history_blueprint():
         - exists: 记录是否存在（boolean）
         """
         try:
-            exists = history_application_service.record_exists(record_id)
+            safe_record_id = validate_safe_id(record_id, "record_id")
+            exists = _get_history_service().record_exists(safe_record_id)
 
             return json_response({
                 "exists": exists
             }, 200)
 
+        except ValueError as e:
+            return json_response({
+                "exists": False,
+                "error": f"参数错误：{e}"
+            }, 400)
         except Exception as e:
             error_msg = str(e)
             return json_response({
@@ -229,15 +255,19 @@ def create_history_blueprint():
         }
         """
         try:
-            data = request.get_json()
+            safe_record_id = validate_safe_id(record_id, "record_id")
+            data = request.get_json(silent=True) or {}
             outline = data.get('outline')
             images = data.get('images')
             status = data.get('status')
             thumbnail = data.get('thumbnail')
             content = data.get('content')
 
-            success = history_application_service.update_record(
-                record_id,
+            if isinstance(images, dict) and images.get('task_id'):
+                validate_safe_id(str(images['task_id']), "task_id")
+
+            success = _get_history_service().update_record(
+                safe_record_id,
                 outline=outline,
                 images=images,
                 status=status,
@@ -248,13 +278,18 @@ def create_history_blueprint():
             if not success:
                 return json_response({
                     "success": False,
-                    "error": f"更新历史记录失败：{record_id}\n可能原因：记录不存在或数据格式错误"
+                    "error": f"更新历史记录失败：{safe_record_id}\n可能原因：记录不存在或数据格式错误"
                 }, 404)
 
             return json_response({
                 "success": True
             }, 200)
 
+        except ValueError as e:
+            return json_response({
+                "success": False,
+                "error": f"参数错误：{e}"
+            }, 400)
         except Exception as e:
             error_msg = str(e)
             return json_response({
@@ -266,6 +301,7 @@ def create_history_blueprint():
     def add_history_publish_record(record_id):
         """记录发布成功结果到历史记录"""
         try:
+            safe_record_id = validate_safe_id(record_id, "record_id")
             data = request.get_json(silent=True) or {}
             account_id = data.get('account_id', '')
             account_name = data.get('account_name', '')
@@ -273,8 +309,8 @@ def create_history_blueprint():
             post_url = data.get('post_url', '')
             published_at = data.get('published_at')
 
-            success = history_application_service.add_publish_record(
-                record_id,
+            success = _get_history_service().add_publish_record(
+                safe_record_id,
                 account_id=account_id,
                 account_name=account_name,
                 account_alias=account_alias,
@@ -284,10 +320,15 @@ def create_history_blueprint():
             if not success:
                 return json_response({
                     "success": False,
-                    "error": f"记录发布信息失败，记录 {record_id} 不存在"
+                    "error": f"记录发布信息失败，记录 {safe_record_id} 不存在"
                 }, 404)
 
             return json_response({"success": True}, 200)
+        except ValueError as e:
+            return json_response({
+                "success": False,
+                "error": f"参数错误：{e}"
+            }, 400)
         except Exception as e:
             return json_response({
                 "success": False,
@@ -306,18 +347,24 @@ def create_history_blueprint():
         - success: 是否成功
         """
         try:
-            success = history_application_service.delete_record(record_id)
+            safe_record_id = validate_safe_id(record_id, "record_id")
+            success = _get_history_service().delete_record(safe_record_id)
 
             if not success:
                 return json_response({
                     "success": False,
-                    "error": f"删除历史记录失败：{record_id}\n可能原因：记录不存在或ID错误"
+                    "error": f"删除历史记录失败：{safe_record_id}\n可能原因：记录不存在或ID错误"
                 }, 404)
 
             return json_response({
                 "success": True
             }, 200)
 
+        except ValueError as e:
+            return json_response({
+                "success": False,
+                "error": f"参数错误：{e}"
+            }, 400)
         except Exception as e:
             error_msg = str(e)
             return json_response({
@@ -348,7 +395,7 @@ def create_history_blueprint():
                     "error": "参数错误：keyword 不能为空。\n请提供搜索关键词。"
                 }, 400)
 
-            results = history_application_service.search_records(keyword)
+            results = _get_history_service().search_records(keyword)
 
             return json_response({
                 "success": True,
@@ -373,7 +420,7 @@ def create_history_blueprint():
         - by_status: 按状态分组的统计
         """
         try:
-            stats = history_application_service.get_statistics()
+            stats = _get_history_service().get_statistics()
 
             return json_response({
                 "success": True,
@@ -402,13 +449,19 @@ def create_history_blueprint():
         - images: 同步后的图片列表
         """
         try:
-            result = history_application_service.scan_and_sync_task_images(task_id)
+            safe_task_id = validate_safe_id(task_id, "task_id")
+            result = _get_history_service().scan_and_sync_task_images(safe_task_id)
 
             if not result.get("success"):
                 return json_response(result, 404)
 
             return json_response(result, 200)
 
+        except ValueError as e:
+            return json_response({
+                "success": False,
+                "error": f"参数错误：{e}"
+            }, 400)
         except Exception as e:
             error_msg = str(e)
             return json_response({
@@ -429,7 +482,7 @@ def create_history_blueprint():
         - orphan_tasks: 孤立任务列表（有图片但无记录）
         """
         try:
-            result = history_application_service.scan_all_tasks()
+            result = _get_history_service().scan_all_tasks()
 
             if not result.get("success"):
                 return json_response(result, 500)
@@ -467,12 +520,14 @@ def create_history_blueprint():
         - 失败：JSON 错误信息
         """
         try:
-            record = history_application_service.get_record(record_id)
+            safe_record_id = validate_safe_id(record_id, "record_id")
+            history_svc = _get_history_service()
+            record = history_svc.get_record(safe_record_id)
 
             if not record:
                 return json_response({
                     "success": False,
-                    "error": f"历史记录不存在：{record_id}"
+                    "error": f"历史记录不存在：{safe_record_id}"
                 }, 404)
 
             task_id = record.get('images', {}).get('task_id')
@@ -493,6 +548,8 @@ def create_history_blueprint():
                     "error": "该记录没有关联的任务图片"
                 }, 404)
 
+            safe_task_id = validate_safe_id(str(task_id), "task_id")
+
             if not images:
                 return json_response({
                     "success": False,
@@ -500,16 +557,16 @@ def create_history_blueprint():
                 }, 404)
 
             # 根据存储模式选择下载方式
-            if history_application_service.is_supabase_mode():
+            if history_svc.is_supabase_mode():
                 # Supabase 模式：从 Storage 下载
-                zip_buffer = _create_images_zip_from_supabase(task_id, images)
+                zip_buffer = _create_images_zip_from_supabase(safe_task_id, images)
             else:
-                # 本地模式：从本地目录读取
-                task_dir = history_application_service.get_task_dir(task_id)
+                # 本地模式：从本地目录读取（沙箱校验）
+                task_dir = history_svc.get_task_dir(safe_task_id)
                 if not os.path.exists(task_dir):
                     return json_response({
                         "success": False,
-                        "error": f"任务目录不存在：{task_id}"
+                        "error": f"任务目录不存在：{safe_task_id}"
                     }, 404)
                 zip_buffer = _create_images_zip(task_dir)
 
@@ -535,6 +592,11 @@ def create_history_blueprint():
                 download_name=filename
             )
 
+        except ValueError as e:
+            return json_response({
+                "success": False,
+                "error": f"参数错误：{e}"
+            }, 400)
         except Exception as e:
             error_msg = str(e)
             logger.error(f"下载失败: {error_msg}")

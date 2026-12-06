@@ -3,9 +3,15 @@
 管理理论框架、图表类型和视觉风格
 """
 
+import logging
 import yaml
 from pathlib import Path
 from typing import Dict, Any, Optional, List
+
+from backend.utils.file_utils import atomic_write_yaml
+from backend.utils.path_safety import resolve_within, validate_safe_id
+
+logger = logging.getLogger(__name__)
 
 
 class KnowledgeRegistry:
@@ -51,7 +57,7 @@ class KnowledgeRegistry:
                             item_id = data.get("id", file.stem)
                             items[item_id] = data
                 except Exception as e:
-                    print(f"Warning: Failed to load {file}: {e}")
+                    logger.warning(f"加载知识库文件失败 {file}: {e}")
 
         return items
 
@@ -92,14 +98,14 @@ class KnowledgeRegistry:
         ]
 
     def add_framework(self, framework_id: str, framework_data: Dict, persist: bool = False):
-        """添加新框架"""
-        self.frameworks[framework_id] = framework_data
+        """添加新框架（校验 framework_id 防止路径穿越，持久化采用原子写）。"""
+        safe_id = validate_safe_id(framework_id, "framework_id")
+        self.frameworks[safe_id] = framework_data
 
         if persist:
             self.frameworks_dir.mkdir(parents=True, exist_ok=True)
-            file_path = self.frameworks_dir / f"{framework_id}.yaml"
-            with open(file_path, "w", encoding="utf-8") as f:
-                yaml.dump(framework_data, f, allow_unicode=True, default_flow_style=False)
+            file_path = resolve_within(self.frameworks_dir, f"{safe_id}.yaml")
+            atomic_write_yaml(file_path, framework_data)
 
     def get_frameworks_for_prompt(self) -> str:
         """生成供LLM使用的框架描述"""

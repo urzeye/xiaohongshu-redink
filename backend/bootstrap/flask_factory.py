@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import logging
+import os
 from pathlib import Path
+from urllib.parse import urlparse
 
 from flask import Flask, request, send_from_directory
 
@@ -32,6 +34,21 @@ def _create_flask_app(settings: AppSettings, logger: logging.Logger) -> Flask:
     return Flask(__name__)
 
 
+def _is_allowed_cors_origin(origin: str, configured_origins: list[str]) -> bool:
+    """精确校验 CORS Origin，防止子串匹配绕过（如 https://localhost.evil.com）。"""
+    if not origin:
+        return False
+    if origin in configured_origins:
+        return True
+    try:
+        parsed = urlparse(origin)
+        if parsed.scheme in {"http", "https"} and parsed.hostname in {"localhost", "127.0.0.1"}:
+            return True
+    except Exception:
+        return False
+    return False
+
+
 def _configure_cors(app: Flask, settings: AppSettings, logger: logging.Logger) -> None:
     """配置 API 跨域。"""
     try:
@@ -40,6 +57,7 @@ def _configure_cors(app: Flask, settings: AppSettings, logger: logging.Logger) -
         logger.warning("[WARN] flask-cors 未安装，已跳过 CORS 配置")
         return
 
+    allowed_headers = ["Content-Type", "Authorization", "X-Request-ID"]
     allowed_origin_patterns = [
         r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$",
     ]
@@ -51,7 +69,7 @@ def _configure_cors(app: Flask, settings: AppSettings, logger: logging.Logger) -
             r"/api/*": {
                 "origins": all_origins,
                 "methods": ["GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"],
-                "allow_headers": ["Content-Type", "Authorization", "X-Request-ID", "*"],
+                "allow_headers": allowed_headers,
             },
             r"/output/*": {
                 "origins": all_origins,
@@ -64,18 +82,12 @@ def _configure_cors(app: Flask, settings: AppSettings, logger: logging.Logger) -
     @app.after_request
     def _add_cors_fallback(response):
         origin = request.headers.get("Origin")
-        if origin:
-            is_local = (
-                "://localhost" in origin
-                or "://127.0.0.1" in origin
-                or origin in settings.cors_origins
-                or "*" in settings.cors_origins
-            )
-            if is_local and "Access-Control-Allow-Origin" not in response.headers:
+        if origin and _is_allowed_cors_origin(origin, settings.cors_origins):
+            if "Access-Control-Allow-Origin" not in response.headers:
                 response.headers["Access-Control-Allow-Origin"] = origin
                 response.headers["Access-Control-Allow-Credentials"] = "true"
                 response.headers["Access-Control-Allow-Methods"] = "GET, POST, PUT, DELETE, OPTIONS, PATCH"
-                response.headers["Access-Control-Allow-Headers"] = "Content-Type, Authorization, X-Request-ID, *"
+                response.headers["Access-Control-Allow-Headers"] = ", ".join(allowed_headers)
         return response
 
 
@@ -106,6 +118,19 @@ def _configure_rate_limiter(app: Flask, settings: AppSettings, logger: logging.L
             default_limits=[settings.rate_limit],
             storage_uri=settings.rate_limit_storage_uri,
         )
+
+        @limiter.request_filter
+        def _rate_limit_exempt() -> bool:
+            path = request.path or ""
+            # 豁免健康检查、静态图片拉取、异步任务状态轮询，避免误伤前端正常请求
+            if path == "/api/health":
+                return True
+            if path.startswith("/api/images/"):
+                return True
+            if request.method == "GET" and path.startswith("/api/image-jobs/"):
+                return True
+            return False
+
         app.extensions["limiter"] = limiter
         logger.info(f"[RATE] 已启用全局限流: {settings.rate_limit}")
     except Exception as exc:
@@ -255,6 +280,14 @@ def create_app(settings: AppSettings | None = None) -> Flask:
     _configure_auth_guard(app, logger)
     _configure_rate_limiter(app, runtime_settings, logger)
     _init_database_on_startup(logger)
+    try:
+        from backend.infrastructure.persistence import get_image_job_repository
+
+        recovered = get_image_job_repository().recover_stale_jobs()
+        if recovered:
+            logger.warning(f"[DB] 启动恢复了 {recovered} 个上次中断遗留的异步图片任务")
+    except Exception as exc:
+        logger.warning(f"[WARN] 启动恢复僵死异步任务跳过: {exc}")
 
     register_routes(app)
     _register_output_route(app, runtime_settings.output_dir)

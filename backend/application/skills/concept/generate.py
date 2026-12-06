@@ -5,6 +5,7 @@ ConceptGenerateSkill - 概念图图像生成
 """
 
 import json
+import os
 import time
 import logging
 from pathlib import Path
@@ -15,9 +16,42 @@ from backend.application.services import get_provider_config_service
 from backend.application.core.base_skill import BaseSkill, SkillResult
 from backend.infrastructure.clients.factory import ClientFactory
 from backend.knowledge import registry
+from backend.utils.path_safety import get_concepts_output_dir, resolve_within, validate_safe_id
 
 logger = logging.getLogger(__name__)
 provider_config_service = get_provider_config_service()
+
+
+def _resolve_safe_concepts_dir(raw_output_dir: str) -> Path:
+    """将输出目录限制在 concepts 输出根目录下，防止任意路径写入。"""
+    data_dir_env = os.getenv("REDINK_DATA_DIR")
+    if data_dir_env:
+        concepts_root = (Path(data_dir_env) / "output" / "concepts").resolve()
+    else:
+        project_root = Path(os.getenv("REDINK_ROOT") or Path(__file__).resolve().parents[4])
+        concepts_root = (project_root / "output" / "concepts").resolve()
+
+    raw = (raw_output_dir or "").strip()
+    if not raw:
+        return get_concepts_output_dir("default")
+
+    candidate = Path(raw)
+    if candidate.is_absolute():
+        resolved = candidate.resolve()
+        if not resolved.is_relative_to(concepts_root):
+            raise ValueError("output_dir 越界：禁止写入 concepts 输出目录之外")
+        return resolved
+
+    normalized = raw.replace("\\", "/").lstrip("./")
+    if normalized.startswith("output/concepts/"):
+        sub = normalized[len("output/concepts/"):].strip("/")
+    elif normalized == "output/concepts":
+        sub = "default"
+    else:
+        sub = normalized.strip("/")
+
+    safe_sub = validate_safe_id(sub, "task_id")
+    return resolve_within(concepts_root, safe_sub)
 
 
 @dataclass
@@ -84,7 +118,7 @@ class ConceptGenerateSkill(BaseSkill):
             designs = json.loads(designs)
 
         # 创建输出目录
-        output_dir = Path(input_data.output_dir)
+        output_dir = _resolve_safe_concepts_dir(input_data.output_dir)
         output_dir.mkdir(parents=True, exist_ok=True)
 
         results = []
@@ -170,7 +204,7 @@ class ConceptGenerateSkill(BaseSkill):
         if isinstance(designs, str):
             designs = json.loads(designs)
 
-        output_dir = Path(input_data.output_dir)
+        output_dir = _resolve_safe_concepts_dir(input_data.output_dir)
         output_dir.mkdir(parents=True, exist_ok=True)
 
         total = len(designs)

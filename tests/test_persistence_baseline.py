@@ -7,7 +7,6 @@ import time
 from pathlib import Path
 
 import pytest
-
 from backend.application.services.image_job_application_service import ImageJobApplicationService
 from backend.infrastructure.persistence import (
     get_concept_repository,

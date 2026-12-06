@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import hashlib
+import re
 from typing import Any, Dict, List
 
 from backend.knowledge import registry
+from backend.utils.path_safety import validate_safe_id
 
 _knowledge_application_service: "KnowledgeApplicationService | None" = None
 
@@ -32,15 +35,30 @@ class KnowledgeApplicationService:
         return formatted
 
     def create_framework(self, data: Dict[str, Any]) -> Dict[str, Any]:
-        """创建新理论框架。"""
+        """创建新理论框架（严格校验 ID 与名称，防止路径穿越）。"""
         name = data.get("name")
-        if not name:
+        if not name or not isinstance(name, str) or not name.strip():
             raise ValueError("框架名称不能为空")
 
-        framework_id = str(name).lower().replace(" ", "_").replace("(", "").replace(")", "")
+        cleaned_name = name.strip()
+        if ".." in cleaned_name or "/" in cleaned_name or "\\" in cleaned_name or "\x00" in cleaned_name:
+            raise ValueError("框架名称包含非法路径字符")
+
+        explicit_id = data.get("id")
+        if explicit_id is not None and str(explicit_id).strip():
+            framework_id = validate_safe_id(str(explicit_id), "framework_id")
+        else:
+            ascii_candidate = cleaned_name.lower().replace(" ", "_").replace("(", "").replace(")", "")
+            if re.fullmatch(r"[A-Za-z0-9._-]+", ascii_candidate):
+                framework_id = validate_safe_id(ascii_candidate, "framework_id")
+            else:
+                slug = re.sub(r"[^A-Za-z0-9_-]+", "_", ascii_candidate).strip("_")
+                digest = hashlib.sha1(cleaned_name.encode("utf-8")).hexdigest()[:8]
+                framework_id = validate_safe_id(f"{slug}_{digest}" if slug else f"framework_{digest}", "framework_id")
+
         framework_data = {
             "id": framework_id,
-            "name": name,
+            "name": cleaned_name,
             "description": data.get("description", ""),
             "keywords": data.get("keywords", data.get("domains", [])),
             "visual_elements": data.get("visual_elements", data.get("components", [])),
@@ -79,7 +97,7 @@ class KnowledgeApplicationService:
                     "colors": style.get(
                         "colors",
                         {
-                            "primary": "#2F337",
+                            "primary": "#2F3337",
                             "secondary": "#8B7355",
                             "background": "#F5F0E1",
                         },

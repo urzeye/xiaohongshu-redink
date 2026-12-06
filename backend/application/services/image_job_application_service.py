@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import base64
+import inspect
+import logging
 import os
 import threading
+import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
@@ -17,6 +20,7 @@ from .image_generation_application_service import (
     get_image_generation_application_service,
 )
 
+logger = logging.getLogger(__name__)
 _image_job_application_service: "ImageJobApplicationService | None" = None
 
 
@@ -63,12 +67,18 @@ class ImageJobApplicationService:
         user_prompt: str = "",
         system_prompt: str = "",
     ) -> str:
-        """创建异步任务并启动后台执行。"""
-        normalized_task_id = (task_id or "").strip() if isinstance(task_id, str) or task_id is None else str(task_id).strip()
-        normalized_record_id = (record_id or "").strip() if isinstance(record_id, str) or record_id is None else str(record_id).strip()
+        """创建异步任务并启动后台执行（未传 task_id 时提前生成，确保每页完成与收尾都能同步历史）。"""
+        normalized_task_id = (
+            (task_id or "").strip() if isinstance(task_id, str) or task_id is None else str(task_id).strip()
+        )
+        if not normalized_task_id:
+            normalized_task_id = f"task_{uuid.uuid4().hex[:8]}"
+        normalized_record_id = (
+            (record_id or "").strip() if isinstance(record_id, str) or record_id is None else str(record_id).strip()
+        )
         payload = {
             "pages": pages,
-            "task_id": normalized_task_id or None,
+            "task_id": normalized_task_id,
             "record_id": normalized_record_id or None,
             "full_outline": full_outline,
             "user_images": user_images_base64 or [],
@@ -77,6 +87,7 @@ class ImageJobApplicationService:
             "system_prompt": system_prompt,
         }
         job_id = self._repository.create_job(payload, status="queued")
+        self._repository.update_job(job_id, {"task_id": normalized_task_id})
         for page in pages:
             index = int(page.get("index", -1))
             if index >= 0:
@@ -85,6 +96,43 @@ class ImageJobApplicationService:
         with self._lock:
             self._futures[job_id] = self._executor.submit(self._run_job, job_id)
         return job_id
+
+    @staticmethod
+    def _sync_history_record(
+        record_id: Optional[str],
+        task_id: Optional[str],
+        pages: List[Dict[str, Any]],
+        generated_images: Dict[int, str],
+        completed_count: int,
+        failed_count: int = 0,
+        finished: bool = False,
+    ) -> None:
+        """同步异步任务产出到历史记录（失败时打日志而不是静默吞掉）。"""
+        if not record_id or not task_id:
+            return
+        try:
+            from backend.application.services import get_history_application_service
+
+            history_app_service = get_history_application_service()
+            gen_list = [
+                generated_images.get(p_idx, "").split("/")[-1].split("?")[0]
+                for p_idx in range(len(pages))
+            ]
+            thumb_name = next((name for name in gen_list if name), None)
+            if completed_count >= len(pages) and failed_count == 0:
+                record_status = "completed"
+            elif finished and completed_count == 0:
+                record_status = "error"
+            else:
+                record_status = "partial"
+            history_app_service.update_record(
+                record_id,
+                images={"task_id": task_id, "generated": gen_list},
+                status=record_status,
+                thumbnail=f"thumb_{thumb_name}" if thumb_name else None,
+            )
+        except Exception as exc:
+            logger.warning(f"异步图片任务同步历史记录失败: record_id={record_id}, task_id={task_id}, error={exc}")
 
     def get_job(self, job_id: str) -> Optional[Dict[str, Any]]:
         """获取任务详情。"""
@@ -144,24 +192,42 @@ class ImageJobApplicationService:
         generated_images: Dict[int, str] = {}
         completed_count = 0
         failed_count = 0
-        final_task_id = task_id
+        final_task_id = task_id or f"task_{uuid.uuid4().hex[:8]}"
+
+        def _is_cancel_requested() -> bool:
+            latest = self._repository.get_job(job_id)
+            return bool(latest and latest.get("cancel_requested"))
 
         try:
-            for event in self._image_generation_service.generate_images(
-                pages=pages,
-                task_id=task_id,
-                full_outline=full_outline,
-                user_images=user_images if user_images else None,
-                user_topic=user_topic,
-                user_prompt=user_prompt,
-                system_prompt=system_prompt,
-            ):
-                latest = self._repository.get_job(job_id)
-                if latest and latest.get("cancel_requested"):
+            gen_kwargs: Dict[str, Any] = {
+                "pages": pages,
+                "task_id": final_task_id,
+                "full_outline": full_outline,
+                "user_images": user_images if user_images else None,
+                "user_topic": user_topic,
+                "user_prompt": user_prompt,
+                "system_prompt": system_prompt,
+            }
+            # 仅当目标实现支持 cancel_check 或 **kwargs 时传入，兼容测试替身签名
+            try:
+                sig = inspect.signature(self._image_generation_service.generate_images)
+                if "cancel_check" in sig.parameters or any(
+                    p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+                ):
+                    gen_kwargs["cancel_check"] = _is_cancel_requested
+            except Exception:
+                pass
+
+            for event in self._image_generation_service.generate_images(**gen_kwargs):
+                if _is_cancel_requested():
+                    self._sync_history_record(
+                        record_id, final_task_id, pages, generated_images, completed_count, failed_count, finished=True
+                    )
                     self._repository.update_job(
                         job_id,
                         {
                             "status": "cancelled",
+                            "task_id": final_task_id,
                             "finished_at": datetime.now(timezone.utc),
                             "result": {
                                 "task_id": final_task_id,
@@ -190,23 +256,9 @@ class ImageJobApplicationService:
                             job_id,
                             {"completed_pages": completed_count, "failed_pages": failed_count, "task_id": final_task_id},
                         )
-                        if record_id and final_task_id:
-                            try:
-                                from backend.application.services import get_history_application_service
-                                history_app_service = get_history_application_service()
-                                gen_list = [
-                                    generated_images.get(p_idx, "").split("/")[-1].split("?")[0]
-                                    for p_idx in range(len(pages))
-                                ]
-                                thumb_name = gen_list[0] if gen_list and gen_list[0] else None
-                                history_app_service.update_record(
-                                    record_id,
-                                    images={"task_id": final_task_id, "generated": gen_list},
-                                    status="completed" if completed_count >= len(pages) else "partial",
-                                    thumbnail=f"thumb_{thumb_name}" if thumb_name else None,
-                                )
-                            except Exception as sync_err:
-                                pass
+                        self._sync_history_record(
+                            record_id, final_task_id, pages, generated_images, completed_count, failed_count
+                        )
                 elif event_type == "error":
                     idx = int(event_data.get("index", -1))
                     message = str(event_data.get("message") or "生成失败")
@@ -223,7 +275,35 @@ class ImageJobApplicationService:
                         )
                 elif event_type == "finish":
                     final_task_id = event_data.get("task_id") or final_task_id
+                    self._sync_history_record(
+                        record_id, final_task_id, pages, generated_images, completed_count, failed_count, finished=True
+                    )
 
+            # 若因 cancel_check 提前结束生成器，记录为 cancelled
+            if _is_cancel_requested():
+                self._sync_history_record(
+                    record_id, final_task_id, pages, generated_images, completed_count, failed_count, finished=True
+                )
+                self._repository.update_job(
+                    job_id,
+                    {
+                        "status": "cancelled",
+                        "task_id": final_task_id,
+                        "finished_at": datetime.now(timezone.utc),
+                        "result": {
+                            "task_id": final_task_id,
+                            "images": generated_images,
+                            "completed": completed_count,
+                            "failed": failed_count,
+                        },
+                    },
+                )
+                return
+
+            # 收尾兜底补写一次最终历史记录状态
+            self._sync_history_record(
+                record_id, final_task_id, pages, generated_images, completed_count, failed_count, finished=True
+            )
             final_status = "success" if failed_count == 0 else "failed"
             self._repository.update_job(
                 job_id,

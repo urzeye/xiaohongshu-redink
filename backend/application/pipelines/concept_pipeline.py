@@ -23,6 +23,7 @@ from backend.application.skills.concept.map_framework import MapInput
 from backend.application.skills.concept.design import DesignInput
 from backend.application.skills.concept.generate import GenerateInput
 from backend.infrastructure.services.concept_history import get_concept_history_service, ConceptRecordStatus
+from backend.utils.path_safety import get_concepts_output_dir, validate_safe_id
 
 logger = logging.getLogger(__name__)
 
@@ -102,7 +103,8 @@ class ConceptPipeline(BasePipeline):
         if isinstance(input_data, dict):
             article = input_data.get('article', '')
             style = input_data.get('style', 'blueprint')
-            task_id = input_data.get('task_id', f"concept_{uuid.uuid4().hex[:8]}")
+            raw_task_id = input_data.get('task_id')
+            task_id = validate_safe_id(str(raw_task_id), "task_id") if raw_task_id else f"concept_{uuid.uuid4().hex[:8]}"
             max_concepts = input_data.get('config', {}).get('max_concepts', 8)
         else:
             article = str(input_data)
@@ -149,6 +151,16 @@ class ConceptPipeline(BasePipeline):
         step_names = ["analyze", "map", "design", "generate"]
 
         for step_index, skill in enumerate(self.skills):
+            if self._status == PipelineStatus.CANCELLED:
+                self._context.end_time = time.time()
+                yield PipelineEvent(
+                    event="cancelled",
+                    step=step_index + 1,
+                    skill=skill.name,
+                    metadata={"task_id": task_id, "reason": "流水线已取消"}
+                )
+                return
+
             step_name = step_names[step_index] if step_index < len(step_names) else skill.name
 
             # 检查是否跳过
@@ -173,22 +185,54 @@ class ConceptPipeline(BasePipeline):
                 # 根据技能类型准备输入
                 skill_input = self._prepare_skill_input(skill.name, current_data, max_concepts)
 
-                # 图像生成使用流式
+                # 图像生成使用流式并实时收集每张结果写入 generate_results
                 if isinstance(skill, ConceptGenerateSkill):
+                    collected_results: List[Dict[str, Any]] = []
+                    gen_total = 0
+                    gen_success_count = 0
+
                     for gen_event in skill.run_stream(skill_input):
+                        if self._status == PipelineStatus.CANCELLED:
+                            self._context.end_time = time.time()
+                            yield PipelineEvent(
+                                event="cancelled",
+                                step=step_index + 1,
+                                skill=skill.name,
+                                metadata={"task_id": task_id, "reason": "流水线已取消"}
+                            )
+                            return
+
+                        ev_type = gen_event.get("type", "progress")
+                        if ev_type == "start":
+                            gen_total = int(gen_event.get("total", 0) or 0)
+                        elif ev_type == "result":
+                            item = {k: v for k, v in gen_event.items() if k != "type"}
+                            collected_results.append(item)
+                            if item.get("success"):
+                                gen_success_count += 1
+                        elif ev_type == "complete":
+                            gen_total = int(gen_event.get("total", gen_total) or gen_total)
+                            gen_success_count = int(gen_event.get("success_count", gen_success_count) or gen_success_count)
+
                         # 转换为 PipelineEvent
                         yield PipelineEvent(
-                            event=f"generate_{gen_event.get('type', 'progress')}",
+                            event=f"generate_{ev_type}",
                             step=step_index + 1,
                             skill=skill.name,
                             result=gen_event,
                             progress=(step_index + gen_event.get('index', 0) / max(gen_event.get('total', 1), 1)) / total_skills
                         )
 
-                    # 获取最终结果
+                    generate_summary = {
+                        "results": collected_results,
+                        "total": gen_total or len(collected_results),
+                        "success_count": gen_success_count,
+                    }
+                    self._accumulated_data["generate_results"] = generate_summary
+
                     result = SkillResult(
                         success=True,
-                        data=self._accumulated_data.get('generate_results', {}),
+                        data=generate_summary,
                         message="图像生成完成"
                     )
                 else:
@@ -320,10 +364,11 @@ class ConceptPipeline(BasePipeline):
                 style=self._accumulated_data.get('style', 'blueprint')
             )
         elif skill_name == "concept_generate":
+            safe_task_id = validate_safe_id(str(self._accumulated_data.get('task_id') or 'default'), "task_id")
             return GenerateInput(
                 designs=current_data,
                 style=self._accumulated_data.get('style', 'blueprint'),
-                output_dir=f"output/concepts/{self._accumulated_data.get('task_id', 'default')}"
+                output_dir=str(get_concepts_output_dir(safe_task_id))
             )
         return current_data
 

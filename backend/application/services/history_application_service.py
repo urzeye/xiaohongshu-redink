@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-import os
 from typing import Any, Dict, Optional
 
 from backend.infrastructure.services.history import HistoryService, get_history_service
+from backend.utils.path_safety import resolve_within, validate_safe_id
 
 _history_application_service: "HistoryApplicationService | None" = None
 
@@ -103,8 +103,9 @@ class HistoryApplicationService:
         return self._history_service.is_supabase_mode
 
     def get_task_dir(self, task_id: str) -> str:
-        """返回本地模式下任务目录路径。"""
-        return os.path.join(self._history_service.history_dir, task_id)
+        """返回本地模式下经沙箱校验的任务目录路径。"""
+        safe_task_id = validate_safe_id(task_id, "task_id")
+        return str(resolve_within(self._history_service.history_dir, safe_task_id))
 
 
 def get_history_application_service() -> HistoryApplicationService:

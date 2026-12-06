@@ -2,9 +2,8 @@
 
 from __future__ import annotations
 
-from flask import Flask
-
 from backend.routes import image_job_routes
+from flask import Flask
 
 
 class _FakeImageJobService:

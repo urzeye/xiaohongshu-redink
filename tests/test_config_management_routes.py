@@ -1,8 +1,9 @@
 """配置管理与预设路由测试。"""
 
 import os
-from flask import Flask
+
 from backend.routes.config_routes import create_config_blueprint
+from flask import Flask
 
 
 def _build_test_client():

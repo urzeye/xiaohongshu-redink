@@ -15,17 +15,19 @@ import sys
 from pathlib import Path
 from typing import List, Tuple
 
-# Supabase 项目配置
-SUPABASE_PROJECT_REF = "cnwgxcvsunbxclgkykln"
-SUPABASE_DB_PASSWORD = os.getenv("SUPABASE_DB_PASSWORD", "")
+# Supabase 项目配置（严禁硬编码个人项目 ID，统一从环境变量读取）
+SUPABASE_PROJECT_REF = (os.getenv("SUPABASE_PROJECT_REF") or "").strip()
+SUPABASE_DB_PASSWORD = (os.getenv("SUPABASE_DB_PASSWORD") or "").strip()
 EXPLICIT_DB_URL = (os.getenv("SUPABASE_DB_URL") or "").strip()
 MIGRATIONS_DIR = Path(__file__).parent
 
-# 数据库连接字符串（需要数据库密码）
+# 数据库连接字符串（优先 SUPABASE_DB_URL；否则需同时提供 SUPABASE_PROJECT_REF 与 SUPABASE_DB_PASSWORD）
 # 格式: postgresql://postgres.[project-ref]:[password]@aws-0-[region].pooler.supabase.com:6543/postgres
 DB_URL = EXPLICIT_DB_URL or (
     f"postgresql://postgres.{SUPABASE_PROJECT_REF}:{SUPABASE_DB_PASSWORD}"
     "@aws-0-us-east-1.pooler.supabase.com:6543/postgres"
+    if (SUPABASE_PROJECT_REF and SUPABASE_DB_PASSWORD)
+    else ""
 )
 
 
@@ -47,7 +49,7 @@ def _load_sql_documents(files: List[Path]) -> List[Tuple[Path, str]]:
 def _print_manual_sql(docs: List[Tuple[Path, str]]):
     """打印手工执行 SQL 内容。"""
     print("\n方式 2: 在 Supabase Dashboard 中手动执行")
-    print("  1. 访问 https://supabase.com/dashboard/project/cnwgxcvsunbxclgkykln/sql/new")
+    print("  1. 访问 https://supabase.com/dashboard/project/<your-project-ref>/sql/new")
     print("  2. 依次执行以下 SQL 文件内容：")
 
     for file, sql in docs:
@@ -73,11 +75,12 @@ def run_migration():
     for file in migration_files:
         print(f"  - {file.name}")
 
-    if not DB_URL or (not EXPLICIT_DB_URL and not SUPABASE_DB_PASSWORD):
+    if not DB_URL:
         print("\n⚠️  未设置数据库连接信息")
         print("\n请选择以下方式之一执行迁移：")
         print("\n方式 1: 设置环境变量后运行此脚本")
-        print("  export SUPABASE_DB_URL='postgresql://...'\n  # 或")
+        print("  export SUPABASE_DB_URL='postgresql://...'\n  # 或同时设置:")
+        print("  export SUPABASE_PROJECT_REF='your-project-ref'")
         print("  export SUPABASE_DB_PASSWORD='your-password'")
         print("  python run_migration.py")
         _print_manual_sql(docs)

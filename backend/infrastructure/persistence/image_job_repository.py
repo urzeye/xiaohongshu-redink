@@ -53,7 +53,8 @@ class SqlAlchemyImageJobRepository(ImageJobRepositoryPort):
             model = session.get(ImageJobModel, job_id)
             if model is None:
                 return None
-            return self._to_dict(model, items=self.list_job_items(job_id))
+            items = self._query_job_items(session, job_id)
+            return self._to_dict(model, items=items)
 
     def list_jobs(
         self,
@@ -168,24 +169,46 @@ class SqlAlchemyImageJobRepository(ImageJobRepositoryPort):
             session.add(model)
             return True
 
+    @staticmethod
+    def _query_job_items(session: Any, job_id: str) -> List[Dict[str, Any]]:
+        """在既有 Session 内查询任务明细，避免嵌套 session_scope。"""
+        rows = session.execute(
+            select(ImageJobItemModel)
+            .where(ImageJobItemModel.job_id == job_id)
+            .order_by(ImageJobItemModel.page_index.asc())
+        ).scalars().all()
+
+        return [
+            {
+                "page_index": int(item.page_index),
+                "status": item.status,
+                "image_url": item.image_url,
+                "error": item.error,
+                "updated_at": _to_iso(item.updated_at),
+            }
+            for item in rows
+        ]
+
     def list_job_items(self, job_id: str) -> List[Dict[str, Any]]:
         with session_scope() as session:
-            rows = session.execute(
-                select(ImageJobItemModel)
-                .where(ImageJobItemModel.job_id == job_id)
-                .order_by(ImageJobItemModel.page_index.asc())
-            ).scalars().all()
+            return self._query_job_items(session, job_id)
 
-            return [
-                {
-                    "page_index": int(item.page_index),
-                    "status": item.status,
-                    "image_url": item.image_url,
-                    "error": item.error,
-                    "updated_at": _to_iso(item.updated_at),
-                }
-                for item in rows
-            ]
+    def recover_stale_jobs(self, reason: str = "服务重启导致任务中断，请重新发起") -> int:
+        """服务启动时将上次遗留的 queued/running 僵死任务恢复为 failed。"""
+        now = datetime.now(timezone.utc)
+        recovered = 0
+        with session_scope() as session:
+            stale_jobs = session.execute(
+                select(ImageJobModel).where(ImageJobModel.status.in_(["queued", "running"]))
+            ).scalars().all()
+            for job in stale_jobs:
+                job.status = "failed"
+                job.error = job.error or reason
+                job.finished_at = now
+                job.updated_at = now
+                session.add(job)
+                recovered += 1
+        return recovered
 
     def _to_dict(
         self,

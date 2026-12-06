@@ -71,7 +71,7 @@ def upgrade() -> None:
         sa.Column("payload_json", sa.Text(), nullable=False, server_default="{}"),
         sa.Column("result_json", sa.Text(), nullable=False, server_default="{}"),
         sa.Column("error", sa.Text(), nullable=True),
-        sa.Column("cancel_requested", sa.Boolean(), nullable=False, server_default=sa.text("0")),
+        sa.Column("cancel_requested", sa.Boolean(), nullable=False, server_default=sa.false()),
         sa.Column("total_pages", sa.Integer(), nullable=False, server_default="0"),
         sa.Column("completed_pages", sa.Integer(), nullable=False, server_default="0"),
         sa.Column("failed_pages", sa.Integer(), nullable=False, server_default="0"),

@@ -45,6 +45,17 @@ class HistoryStorageAdapterProtocol(HistoryRepositoryPort, Protocol):
     def delete_record(self, record_id: str) -> bool:
         ...
 
+    def add_publish_record(
+        self,
+        record_id: str,
+        account_id: str = "",
+        account_name: str = "",
+        account_alias: str = "",
+        post_url: str = "",
+        published_at: Optional[str] = None,
+    ) -> bool:
+        ...
+
     def list_records(self, page: int = 1, page_size: int = 20, status: Optional[str] = None) -> Dict[str, Any]:
         ...
 
@@ -90,6 +101,24 @@ class LocalHistoryStorageAdapter:
 
     def delete_record(self, record_id: str) -> bool:
         return self.service._delete_record_local(record_id)
+
+    def add_publish_record(
+        self,
+        record_id: str,
+        account_id: str = "",
+        account_name: str = "",
+        account_alias: str = "",
+        post_url: str = "",
+        published_at: Optional[str] = None,
+    ) -> bool:
+        return self.service._add_publish_record_local(
+            record_id,
+            account_id=account_id,
+            account_name=account_name,
+            account_alias=account_alias,
+            post_url=post_url,
+            published_at=published_at,
+        )
 
     def list_records(self, page: int = 1, page_size: int = 20, status: Optional[str] = None) -> Dict[str, Any]:
         return self.service._list_records_local(page, page_size, status)
@@ -139,6 +168,24 @@ class SupabaseHistoryStorageAdapter:
     def delete_record(self, record_id: str) -> bool:
         return self.service._delete_record_supabase(record_id)
 
+    def add_publish_record(
+        self,
+        record_id: str,
+        account_id: str = "",
+        account_name: str = "",
+        account_alias: str = "",
+        post_url: str = "",
+        published_at: Optional[str] = None,
+    ) -> bool:
+        return self.service._add_publish_record_supabase(
+            record_id,
+            account_id=account_id,
+            account_name=account_name,
+            account_alias=account_alias,
+            post_url=post_url,
+            published_at=published_at,
+        )
+
     def list_records(self, page: int = 1, page_size: int = 20, status: Optional[str] = None) -> Dict[str, Any]:
         return self.service._list_records_supabase(page, page_size, status)
 
@@ -183,6 +230,24 @@ class DatabaseHistoryStorageAdapter:
 
     def delete_record(self, record_id: str) -> bool:
         return self.repository.delete_record(record_id)
+
+    def add_publish_record(
+        self,
+        record_id: str,
+        account_id: str = "",
+        account_name: str = "",
+        account_alias: str = "",
+        post_url: str = "",
+        published_at: Optional[str] = None,
+    ) -> bool:
+        return self.repository.add_publish_record(
+            record_id,
+            account_id=account_id,
+            account_name=account_name,
+            account_alias=account_alias,
+            post_url=post_url,
+            published_at=published_at,
+        )
 
     def list_records(self, page: int = 1, page_size: int = 20, status: Optional[str] = None) -> Dict[str, Any]:
         return self.repository.list_records(page, page_size, status)

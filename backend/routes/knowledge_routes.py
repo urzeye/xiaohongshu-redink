@@ -17,7 +17,12 @@ from backend.application.services import get_knowledge_application_service
 from backend.interfaces.http import json_response
 
 logger = logging.getLogger(__name__)
-knowledge_application_service = get_knowledge_application_service()
+knowledge_application_service = None
+
+
+def _get_knowledge_service():
+    """延迟获取知识库应用服务，避免导入期固化。"""
+    return knowledge_application_service or get_knowledge_application_service()
 
 
 def create_knowledge_blueprint():
@@ -47,7 +52,7 @@ def create_knowledge_blueprint():
         }
         """
         try:
-            formatted = knowledge_application_service.list_frameworks()
+            formatted = _get_knowledge_service().list_frameworks()
 
             return json_response({
                 "success": True,
@@ -78,7 +83,7 @@ def create_knowledge_blueprint():
             data = request.get_json(silent=True)
             if not data:
                 return json_response({"success": False, "error": "请求体不能为空"}, 400)
-            framework_data = knowledge_application_service.create_framework(data)
+            framework_data = _get_knowledge_service().create_framework(data)
             logger.info(f"创建新框架: {framework_data.get('name')}")
 
             return json_response({
@@ -105,7 +110,7 @@ def create_knowledge_blueprint():
         }
         """
         try:
-            formatted = knowledge_application_service.list_chart_types()
+            formatted = _get_knowledge_service().list_chart_types()
 
             return json_response({
                 "success": True,
@@ -129,7 +134,7 @@ def create_knowledge_blueprint():
         }
         """
         try:
-            formatted = knowledge_application_service.list_visual_styles()
+            formatted = _get_knowledge_service().list_visual_styles()
 
             return json_response({
                 "success": True,
@@ -149,7 +154,7 @@ def create_knowledge_blueprint():
         用于在添加新 YAML 文件后刷新知识库
         """
         try:
-            stats = knowledge_application_service.reload_knowledge()
+            stats = _get_knowledge_service().reload_knowledge()
             return json_response({
                 "success": True,
                 "message": "知识库已重新加载",

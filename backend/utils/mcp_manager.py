@@ -9,6 +9,7 @@ Responsibilities:
 
 from __future__ import annotations
 
+import atexit
 import json
 import logging
 import os
@@ -18,6 +19,7 @@ import threading
 import time
 from pathlib import Path
 from typing import Any, Dict, Optional
+from urllib.parse import urlparse
 
 import httpx
 
@@ -41,6 +43,7 @@ class MCPManager:
         self.data_dir = data_root / "xiaohongshu"
         self.logs_dir = Path(os.getenv("REDINK_LOGS_DIR")) if os.getenv("REDINK_LOGS_DIR") else self.project_root / "logs"
         self.install_script = self.project_root / "scripts" / "install-tools.sh"
+        self.windows_install_script = self.project_root / "scripts" / "install-tools.ps1"
         configured_mcp_url = os.getenv("XHS_MCP_URL") or os.getenv("MCP_URL")
         self.mcp_url = (configured_mcp_url or "http://127.0.0.1:18060").rstrip("/")
         self.mcp_endpoint = os.getenv("XHS_MCP_ENDPOINT", "/mcp")
@@ -52,6 +55,24 @@ class MCPManager:
         self._session_id: Optional[str] = None
         self.process: Optional[subprocess.Popen] = None
         self._install_lock = threading.Lock()
+        atexit.register(self._cleanup_on_exit)
+
+    def _resolve_listen_port(self) -> int:
+        """从 XHS_MCP_URL / MCP_URL 解析监听端口，未显式指定时回退 18060。"""
+        try:
+            parsed = urlparse(self.mcp_url)
+            if parsed.port:
+                return int(parsed.port)
+            if parsed.scheme == "https":
+                return 443
+        except Exception:
+            pass
+        return 18060
+
+    def _cleanup_on_exit(self) -> None:
+        """进程退出时优雅清理本进程拉起的 MCP 子进程，防止僵尸进程残留。"""
+        if self.process is not None:
+            self.stop(force=False)
 
     @staticmethod
     def _read_timeout_env(name: str, default: int) -> int:
@@ -105,11 +126,12 @@ class MCPManager:
             env = os.environ.copy()
             env["COOKIES_PATH"] = str(data_cookies)
 
+            port = self._resolve_listen_port()
             with open(log_file, "a", encoding="utf-8", errors="ignore") as f:
                 self.process = subprocess.Popen(
                     [
                         str(self.binary_path),
-                        "-port=:18060",
+                        f"-port=:{port}",
                         "-headless=false",
                     ],
                     stdout=f,
@@ -220,32 +242,51 @@ class MCPManager:
                     "status": self.get_status(),
                 }
 
-            if not self.install_script.exists():
-                return {
-                    "success": False,
-                    "error": f"安装脚本不存在: {self.install_script}",
-                }
-
-            bash_executable = self._resolve_bash_executable()
-            if not bash_executable:
-                return {
-                    "success": False,
-                    "error": "未找到 bash 可执行文件。请安装 Git Bash 或设置 BASH_EXECUTABLE 环境变量。",
-                }
-
             env = os.environ.copy()
             env["XHS_MCP_INSTALL_FORCE"] = "1"
 
-            logger.info(f"Installing xiaohongshu-mcp via script: {self.install_script}")
-            completed = subprocess.run(
-                [bash_executable, str(self.install_script)],
-                cwd=str(self.project_root),
-                capture_output=True,
-                text=True,
-                timeout=timeout,
-                check=False,
-                env=env,
-            )
+            if os.name == "nt" and self.windows_install_script.exists():
+                ps_exe = shutil.which("pwsh") or shutil.which("powershell")
+                if ps_exe:
+                    logger.info(f"Installing xiaohongshu-mcp via PowerShell script: {self.windows_install_script}")
+                    completed = subprocess.run(
+                        [ps_exe, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(self.windows_install_script)],
+                        cwd=str(self.project_root),
+                        capture_output=True,
+                        text=True,
+                        timeout=timeout,
+                        check=False,
+                        env=env,
+                    )
+                else:
+                    return {
+                        "success": False,
+                        "error": "未找到 PowerShell 可执行文件，请手工运行 scripts/install-tools.ps1。",
+                    }
+            else:
+                if not self.install_script.exists():
+                    return {
+                        "success": False,
+                        "error": f"安装脚本不存在: {self.install_script}",
+                    }
+
+                bash_executable = self._resolve_bash_executable()
+                if not bash_executable:
+                    return {
+                        "success": False,
+                        "error": "未找到 bash 可执行文件。请安装 Git Bash 或设置 BASH_EXECUTABLE 环境变量。",
+                    }
+
+                logger.info(f"Installing xiaohongshu-mcp via script: {self.install_script}")
+                completed = subprocess.run(
+                    [bash_executable, str(self.install_script)],
+                    cwd=str(self.project_root),
+                    capture_output=True,
+                    text=True,
+                    timeout=timeout,
+                    check=False,
+                    env=env,
+                )
             output = self._tail_text("\n".join(part for part in [completed.stdout, completed.stderr] if part))
 
             if completed.returncode != 0:

@@ -1,8 +1,6 @@
 import asyncio
 import json
-import pytest
-from unittest.mock import AsyncMock, MagicMock
-from pathlib import Path
+from unittest.mock import MagicMock
 
 from backend.infrastructure.services.publish import PublishService
 
@@ -83,7 +81,7 @@ def test_start_service_delegates_to_gateway():
     gateway.start_service.return_value = {
         "success": True,
         "running": True,
-        "message": "VibeSurf 服务已启动"
+        "message": "xiaohongshu-mcp 服务已启动"
     }
     svc = PublishService(gateway=gateway)
 

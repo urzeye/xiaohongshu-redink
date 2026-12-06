@@ -137,6 +137,52 @@ class SqlAlchemyHistoryRepository(HistoryRepositoryPort):
             session.delete(model)
             return True
 
+    def add_publish_record(
+        self,
+        record_id: str,
+        account_id: str = "",
+        account_name: str = "",
+        account_alias: str = "",
+        post_url: str = "",
+        published_at: Optional[str] = None,
+    ) -> bool:
+        """在数据库模式下记录发布信息（持久化在 content_json 扩展字段中，无需变更表结构）。"""
+        now_iso = published_at or datetime.now(timezone.utc).isoformat()
+        with session_scope() as session:
+            model = session.get(HistoryRecordModel, record_id)
+            if model is None:
+                return False
+
+            content_obj = load_json(model.content_json, {})
+            if not isinstance(content_obj, dict):
+                content_obj = _normalize_content(None)
+
+            publish_info = content_obj.get("_publish_info")
+            if not isinstance(publish_info, dict):
+                publish_info = {
+                    "is_published": False,
+                    "last_published_at": None,
+                    "records": [],
+                }
+            records = publish_info.setdefault("records", [])
+            records.append(
+                {
+                    "account_id": str(account_id or ""),
+                    "account_name": str(account_name or "当前账号"),
+                    "account_alias": str(account_alias or ""),
+                    "post_url": str(post_url or ""),
+                    "published_at": now_iso,
+                }
+            )
+            publish_info["is_published"] = True
+            publish_info["last_published_at"] = now_iso
+            content_obj["_publish_info"] = publish_info
+
+            model.content_json = dump_json(content_obj, {})
+            model.updated_at = datetime.now(timezone.utc)
+            session.add(model)
+            return True
+
     def list_records(self, page: int = 1, page_size: int = 20, status: Optional[str] = None) -> Dict[str, Any]:
         safe_page = max(1, int(page or 1))
         safe_page_size = max(1, min(100, int(page_size or 20)))
@@ -201,7 +247,9 @@ class SqlAlchemyHistoryRepository(HistoryRepositoryPort):
 
     @staticmethod
     def _to_summary(model: HistoryRecordModel) -> Dict[str, Any]:
-        return {
+        content_raw = load_json(model.content_json, {})
+        publish_info = content_raw.get("_publish_info") if isinstance(content_raw, dict) else None
+        summary: Dict[str, Any] = {
             "id": model.id,
             "title": model.title,
             "created_at": _to_iso(model.created_at),
@@ -211,20 +259,37 @@ class SqlAlchemyHistoryRepository(HistoryRepositoryPort):
             "page_count": int(model.page_count or 0),
             "task_id": model.task_id,
         }
+        if isinstance(publish_info, dict) and publish_info.get("is_published"):
+            summary["is_published"] = True
+            summary["last_published_at"] = publish_info.get("last_published_at")
+            summary["publish_info"] = publish_info
+            accounts: list[str] = []
+            for item in publish_info.get("records", []):
+                if isinstance(item, dict):
+                    label = str(item.get("account_alias") or item.get("account_name") or "").strip()
+                    if label and label not in accounts:
+                        accounts.append(label)
+            summary["published_accounts"] = accounts
+        return summary
 
     @staticmethod
     def _to_detail(model: HistoryRecordModel) -> Dict[str, Any]:
         outline = load_json(model.outline_json, {})
         images = load_json(model.images_json, {})
-        content = load_json(model.content_json, {"titles": [], "copywriting": "", "tags": []})
-        return {
+        content_raw = load_json(model.content_json, {"titles": [], "copywriting": "", "tags": []})
+        publish_info = content_raw.get("_publish_info") if isinstance(content_raw, dict) else None
+        clean_content = _normalize_content(content_raw if isinstance(content_raw, dict) else None)
+        detail: Dict[str, Any] = {
             "id": model.id,
             "title": model.title,
             "created_at": _to_iso(model.created_at),
             "updated_at": _to_iso(model.updated_at),
             "outline": outline if isinstance(outline, dict) else {},
             "images": images if isinstance(images, dict) else {},
-            "content": content if isinstance(content, dict) else {"titles": [], "copywriting": "", "tags": []},
+            "content": clean_content,
             "status": model.status,
             "thumbnail": model.thumbnail,
         }
+        if isinstance(publish_info, dict):
+            detail["publish_info"] = publish_info
+        return detail
