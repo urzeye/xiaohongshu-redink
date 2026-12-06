@@ -188,7 +188,7 @@ defineEmits<{
 
 .redbook-badge {
   background: var(--primary-light);
-  color: var(--primary);
+  color: var(--primary-text);
   border: 1px solid var(--primary-light);
 }
 
@@ -270,7 +270,7 @@ defineEmits<{
 .mode-card.redbook .feature-tag {
   background: var(--primary-fade);
   border-color: var(--primary-light);
-  color: var(--primary);
+  color: var(--primary-text);
 }
 
 .mode-card.concept .feature-tag {
@@ -299,11 +299,11 @@ defineEmits<{
 }
 
 .mode-card.redbook:hover .mode-action {
-  color: #ff2442;
+  color: var(--primary-text);
 }
 
 .mode-card.concept:hover .mode-action {
-  color: #3b82f6;
+  color: var(--color-info);
 }
 
 /* 响应式 */

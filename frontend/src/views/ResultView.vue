@@ -522,8 +522,9 @@
 
 .regenerating-overlay {
   flex-direction: column;
-  background: var(--bg-active);
-  backdrop-filter: blur(2px);
+  background: rgba(15, 15, 18, 0.72);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
   z-index: 10;
   pointer-events: auto;
 }
@@ -542,15 +543,15 @@
   width: 48px;
   height: 48px;
   border-radius: 50%;
-  background: rgba(255, 255, 255, 0.15);
+  background: rgba(15, 15, 18, 0.56);
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
   display: flex;
   align-items: center;
   justify-content: center;
-  color: #fff;
-  border: 1px solid rgba(255, 255, 255, 0.3);
-  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.15);
+  color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.32);
   transform: scale(0.8) translateY(10px);
   transition: all 0.3s cubic-bezier(0.16, 1, 0.3, 1);
 }
@@ -562,16 +563,16 @@
 .overlay-text {
   margin-top: 8px;
   font-size: 12px;
-  color: var(--primary);
+  color: #ffffff;
   font-weight: 600;
 }
 
 .overlay-regenerate-btn {
-  border: 1px solid rgba(255, 255, 255, 0.3);
-  background: rgba(255, 255, 255, 0.12);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
-  color: #fff;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(15, 15, 18, 0.74);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  color: #ffffff;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
@@ -581,8 +582,8 @@
   border-radius: 16px;
   font-size: 13px;
   font-weight: 500;
-  transition: all 0.3s cubic-bezier(0.16, 1, 0.3, 1);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
+  transition: all 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.32);
   pointer-events: auto;
 }
 
@@ -591,10 +592,15 @@
 }
 
 .overlay-regenerate-btn:hover {
-  background: rgba(255, 255, 255, 0.25);
-  border-color: rgba(255, 255, 255, 0.5);
-  transform: translateY(-2px);
-  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.15);
+  background: rgba(15, 15, 18, 0.9);
+  border-color: rgba(255, 255, 255, 0.42);
+  transform: translateY(-1px);
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.42);
+}
+
+.overlay-regenerate-btn:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
 }
 
 .overlay-regenerate-btn:hover svg {

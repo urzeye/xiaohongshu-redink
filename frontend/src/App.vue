@@ -641,7 +641,7 @@ import pkg from "../package.json";
 const router = useRouter();
 const route = useRoute();
 const generatorStore = useGeneratorStore();
-const appVersion = pkg.version || "0.6.0";
+const appVersion = ref(pkg.version || "0.6.0");
 
 const hasActiveGeneration = computed(() => {
   return (
@@ -855,6 +855,11 @@ async function refreshSystemHealth() {
   backendOnline.value = Boolean(health.success);
   if (!health.success) return;
 
+  const backendVersion = (health as { version?: unknown }).version;
+  if (typeof backendVersion === "string" && backendVersion.trim()) {
+    appVersion.value = backendVersion.trim().replace(/^v/i, "");
+  }
+
   const res = await getConfig();
   if (res.success && res.config) {
     const cfg: Config = res.config;
@@ -864,11 +869,12 @@ async function refreshSystemHealth() {
 }
 
 const systemHealth = computed(() => {
+  const versionLabel = `v${appVersion.value}`;
   if (backendOnline.value === null) {
     return {
       level: "checking",
       label: "检测服务状态...",
-      tooltip: `RedInk v${appVersion} · 正在连接本地后端`,
+      tooltip: `RedInk ${versionLabel} · 正在连接本地后端`,
       actionable: false,
     };
   }
@@ -876,7 +882,7 @@ const systemHealth = computed(() => {
     return {
       level: "error",
       label: "后端未连接 · 点击重测",
-      tooltip: `RedInk v${appVersion} · 本地后端服务未连接，点击重新检测`,
+      tooltip: `RedInk ${versionLabel} · 本地后端服务未连接，点击重新检测`,
       actionable: true,
     };
   }
@@ -889,14 +895,14 @@ const systemHealth = computed(() => {
     return {
       level: "warning",
       label: "去配置模型 API Key",
-      tooltip: `RedInk v${appVersion} · 尚未配置${missing} API Key，点击前往系统设置`,
+      tooltip: `RedInk ${versionLabel} · 尚未配置${missing} API Key，点击前往系统设置`,
       actionable: true,
     };
   }
   return {
     level: "ok",
     label: "本地服务就绪",
-    tooltip: `RedInk v${appVersion} · 后端与模型配置已就绪`,
+    tooltip: `RedInk ${versionLabel} · 后端与模型配置已就绪`,
     actionable: false,
   };
 });
@@ -1242,7 +1248,7 @@ onUnmounted(() => {
 .active-task-tag {
   font-size: 11px;
   font-weight: 700;
-  color: var(--primary);
+  color: var(--primary-text);
   line-height: 1;
   letter-spacing: 0.02em;
 }
@@ -1256,7 +1262,7 @@ onUnmounted(() => {
 
 .active-task-text strong {
   font-variant-numeric: tabular-nums;
-  color: var(--primary);
+  color: var(--primary-text);
   font-weight: 700;
 }
 
@@ -1266,7 +1272,7 @@ onUnmounted(() => {
   gap: 4px;
   font-size: 13px;
   font-weight: 600;
-  color: var(--primary);
+  color: var(--primary-text);
   transition: transform var(--transition-fast);
 }
 

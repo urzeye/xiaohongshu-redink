@@ -20,6 +20,8 @@
   --primary: #ff2442;
   --primary-hover: #ff4d63;
   --primary-active: #e61731;
+  --primary-text: #ff5c72;
+  --primary-badge-bg: #d91b36;
   --primary-light: rgba(255, 36, 66, 0.12);
   --primary-fade: rgba(255, 36, 66, 0.06);
   --primary-glow: 0 0 20px rgba(255, 36, 66, 0.3);
@@ -141,6 +143,8 @@
   --primary: #ff2442;
   --primary-hover: #ff4d63;
   --primary-active: #e61731;
+  --primary-text: #c41230;
+  --primary-badge-bg: #c41230;
   --primary-light: rgba(255, 36, 66, 0.1);
   --primary-fade: rgba(255, 36, 66, 0.05);
   --primary-glow: 0 0 20px rgba(255, 36, 66, 0.2);

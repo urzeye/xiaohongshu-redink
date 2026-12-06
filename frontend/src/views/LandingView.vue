@@ -218,20 +218,21 @@ function handleModeSelect(mode: 'redbook' | 'concept') {
 
 .quick-action:hover {
   border-color: var(--primary);
-  color: var(--primary);
+  color: var(--primary-text);
   background: var(--primary-fade);
   transform: translateY(-2px);
 }
 
 .quick-badge {
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 700;
-  padding: 2px 6px;
+  padding: 3px 7px;
   border-radius: 99px;
-  background: var(--primary);
-  color: #ffffff;
+  background: var(--primary-badge-bg);
+  color: var(--text-on-primary);
   line-height: 1;
-  box-shadow: 0 0 8px rgba(255, 36, 66, 0.4);
+  letter-spacing: 0.02em;
+  box-shadow: 0 0 8px rgba(255, 36, 66, 0.35);
   animation: badgeGlow 2.4s infinite ease-in-out;
 }
 
