@@ -110,11 +110,11 @@ body {
 /* 折叠按钮 */
 .collapse-btn {
   position: absolute;
-  right: -12px;
+  right: -14px;
   top: 50%;
   transform: translateY(-50%);
-  width: 24px;
-  height: 24px;
+  width: 28px;
+  height: 28px;
   border-radius: 50%;
   background: var(--bg-card);
   border: 1px solid var(--border-color);
@@ -125,6 +125,12 @@ body {
   color: var(--text-sub);
   transition: all var(--transition-fast);
   z-index: 101;
+}
+
+.collapse-btn::after {
+  content: "";
+  position: absolute;
+  inset: -4px;
 }
 
 .collapse-btn:hover {
@@ -326,7 +332,9 @@ h4,
 .number,
 .stat-value,
 .page-number,
+.page-info,
 .usage-mini,
+.usage-count,
 .count,
 .badge-count,
 .char-count,
@@ -336,7 +344,8 @@ h4,
 .step-indicator,
 .account-count-badge,
 .progress-value,
-.rate-limit-badge {
+.rate-limit-badge,
+.tabular-nums {
   font-variant-numeric: tabular-nums;
   font-feature-settings: "tnum" 1;
 }
@@ -519,9 +528,21 @@ a:hover {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto !important;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+
   .page-fade-enter-active,
   .page-fade-leave-active {
-    transition: opacity 0.1s linear !important;
+    transition: opacity 0.01ms linear !important;
     transform: none !important;
   }
   .page-fade-enter-from,
@@ -533,7 +554,7 @@ a:hover {
 /* ========== 响应式断点 ========== */
 @media (max-width: 1200px) {
   .layout-main {
-    padding: 36px 40px;
+    padding: 24px;
   }
 }
 

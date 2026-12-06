@@ -40,7 +40,7 @@
       </div>
 
       <div class="toolbar-meta">
-        <span class="result-text">
+        <span class="result-text tabular-nums">
           {{ loading ? "加载中..." : `共 ${total} 个模板` }}
         </span>
         <RouterLink
@@ -175,7 +175,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { RouterLink, useRouter } from "vue-router";
 import {
   getTemplateCategories,
@@ -297,6 +297,13 @@ watch(keyword, () => {
 onMounted(async () => {
   await loadCategories();
   await loadTemplates();
+});
+
+onUnmounted(() => {
+  if (keywordDebounceTimer !== null) {
+    clearTimeout(keywordDebounceTimer);
+    keywordDebounceTimer = null;
+  }
 });
 </script>
 

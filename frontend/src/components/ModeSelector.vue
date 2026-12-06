@@ -62,7 +62,7 @@
         <h2 class="mode-title">概念可视化</h2>
         <p class="mode-desc">输入长篇论文或复杂业务理论，自动映射至经典分析模型，输出高精度蓝图图解</p>
         <div class="mode-features">
-          <span class="feature-tag">27+ 理论框架</span>
+          <span class="feature-tag">34 理论框架</span>
           <span class="feature-tag">图表映射</span>
           <span class="feature-tag">蓝图视觉</span>
           <span class="feature-tag">学术严谨</span>
@@ -187,15 +187,15 @@ defineEmits<{
 }
 
 .redbook-badge {
-  background: rgba(255, 36, 66, 0.12);
-  color: #ff4d63;
-  border: 1px solid rgba(255, 36, 66, 0.25);
+  background: var(--primary-light);
+  color: var(--primary);
+  border: 1px solid var(--primary-light);
 }
 
 .concept-badge {
-  background: rgba(59, 130, 246, 0.12);
-  color: #60a5fa;
-  border: 1px solid rgba(59, 130, 246, 0.25);
+  background: var(--color-info-bg);
+  color: var(--color-info);
+  border: 1px solid var(--color-info-border);
 }
 
 .mode-card:hover {
@@ -268,15 +268,15 @@ defineEmits<{
 }
 
 .mode-card.redbook .feature-tag {
-  background: rgba(255, 36, 66, 0.08);
-  border-color: rgba(255, 36, 66, 0.16);
-  color: #ff4d63;
+  background: var(--primary-fade);
+  border-color: var(--primary-light);
+  color: var(--primary);
 }
 
 .mode-card.concept .feature-tag {
-  background: rgba(59, 130, 246, 0.08);
-  border-color: rgba(59, 130, 246, 0.16);
-  color: #60a5fa;
+  background: var(--color-info-bg);
+  border-color: var(--color-info-border);
+  color: var(--color-info);
 }
 
 .mode-action {

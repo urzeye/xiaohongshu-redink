@@ -9,7 +9,9 @@
         <n-tooltip trigger="hover">
           <template #trigger>
             <button
+              type="button"
               class="close-btn"
+              aria-label="关闭预览"
               @click="$emit('close')"
             >
               <svg
@@ -182,12 +184,13 @@ onUnmounted(() => {
   position: absolute;
   top: 16px;
   right: 16px;
-  width: 34px;
-  height: 34px;
+  width: 36px;
+  height: 36px;
   border-radius: 50%;
   border: 1px solid var(--border-color);
-  background: rgba(10, 10, 11, 0.72);
+  background: var(--bg-card);
   color: var(--text-main);
+  box-shadow: var(--shadow-sm);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -296,6 +299,8 @@ onUnmounted(() => {
 .usage-value {
   color: var(--text-main);
   font-size: 16px;
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
 }
 
 .tags-wrap {

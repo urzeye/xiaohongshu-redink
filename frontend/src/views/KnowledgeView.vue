@@ -29,9 +29,11 @@
           />
           <button
             v-if="searchQuery"
+            type="button"
             class="clear-btn"
             @click="searchQuery = ''"
             title="清除搜索"
+            aria-label="清除搜索"
           >
             &times;
           </button>
@@ -167,15 +169,16 @@
             </div>
             <p class="card-desc">{{ framework.description }}</p>
             <div class="card-tags">
-              <span
+              <button
                 v-for="domain in framework.domains"
                 :key="domain"
+                type="button"
                 class="tag"
                 @click="searchQuery = domain"
                 title="按此领域筛选"
               >
                 {{ domain }}
-              </span>
+              </button>
             </div>
           </div>
         </div>
@@ -229,15 +232,16 @@
             <h3 class="card-title">{{ chart.name }}</h3>
             <p class="card-desc">{{ chart.description }}</p>
             <div class="card-tags">
-              <span
+              <button
                 v-for="use in chart.best_for"
                 :key="use"
+                type="button"
                 class="tag tag-chart"
                 @click="searchQuery = use"
                 title="按适用场景筛选"
               >
                 {{ use }}
-              </span>
+              </button>
             </div>
           </div>
         </div>
@@ -523,16 +527,16 @@ onMounted(() => {
   border: 1px solid var(--border-color);
   border-radius: var(--radius-md);
   padding: 0 12px;
-  transition: all var(--transition-fast) var(--ease-out);
+  transition: border-color 150ms var(--ease-out), box-shadow 150ms var(--ease-out);
 }
 
 .search-input-box:focus-within {
   border-color: var(--primary);
-  box-shadow: 0 0 0 3px rgba(255, 36, 66, 0.12);
+  box-shadow: 0 0 0 3px var(--primary-fade);
 }
 
 .search-icon {
-  color: var(--text-tertiary);
+  color: var(--text-secondary);
   margin-right: 8px;
   flex-shrink: 0;
 }
@@ -548,15 +552,20 @@ onMounted(() => {
 }
 
 .search-input::placeholder {
-  color: var(--text-tertiary);
+  color: var(--text-secondary);
 }
 
 .clear-btn {
   background: transparent;
   border: none;
-  color: var(--text-tertiary);
+  color: var(--text-secondary);
   font-size: 18px;
   line-height: 1;
+  min-width: 32px;
+  min-height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   cursor: pointer;
   padding: 0 4px;
 }
@@ -593,7 +602,7 @@ onMounted(() => {
   font-size: 13px;
   font-weight: 500;
   cursor: pointer;
-  transition: all var(--transition-fast) var(--ease-out);
+  transition: all 150ms var(--ease-out);
 }
 
 .tab-btn:hover {
@@ -614,18 +623,18 @@ onMounted(() => {
   padding: 1px 6px;
   border-radius: 10px;
   background: var(--bg-hover);
-  color: var(--text-tertiary);
+  color: var(--text-secondary);
   font-variant-numeric: tabular-nums;
 }
 
 .tab-btn.active .tab-count {
-  background: rgba(255, 36, 66, 0.15);
+  background: var(--primary-light);
   color: var(--primary);
 }
 
 .result-count-label {
   font-size: 12px;
-  color: var(--text-tertiary);
+  color: var(--text-secondary);
 }
 
 .result-count-label .count-num {
@@ -682,7 +691,7 @@ onMounted(() => {
   box-shadow: var(--shadow-card);
   display: flex;
   flex-direction: column;
-  transition: all var(--transition-fast) var(--ease-spring);
+  transition: transform 150ms var(--ease-out), border-color 150ms var(--ease-out), box-shadow 150ms var(--ease-out);
 }
 
 .knowledge-card:hover {
@@ -714,6 +723,7 @@ onMounted(() => {
   color: var(--text-secondary);
   border-radius: 12px;
   white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 
 .card-desc {
@@ -768,7 +778,7 @@ onMounted(() => {
   box-shadow: var(--shadow-card);
   display: flex;
   flex-direction: column;
-  transition: all var(--transition-fast) var(--ease-spring);
+  transition: transform 150ms var(--ease-out), border-color 150ms var(--ease-out), box-shadow 150ms var(--ease-out);
 }
 
 .style-card:hover {
@@ -854,15 +864,15 @@ onMounted(() => {
 }
 
 .swatch-btn {
-  width: 28px;
-  height: 28px;
+  width: 32px;
+  height: 32px;
   border-radius: 6px;
-  border: 1px solid rgba(255, 255, 255, 0.15);
+  border: 1px solid var(--border-color);
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2);
   cursor: pointer;
   position: relative;
   overflow: hidden;
-  transition: all 0.15s var(--ease-spring);
+  transition: transform 150ms var(--ease-out), box-shadow 150ms var(--ease-out);
   padding: 0;
 }
 
