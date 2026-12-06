@@ -129,6 +129,38 @@ def test_cors_exact_hostname_and_output_route_no_name_error(monkeypatch: pytest.
     assert out_res.status_code == 404
 
 
+def test_output_missing_returns_404_even_when_frontend_dist_exists(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """存在 frontend/dist 生产托管模式时，缺失的 /output/* 也必须返回 404 而非 SPA index.html。"""
+    from dataclasses import replace
+
+    from backend.bootstrap.settings import AppSettings
+
+    monkeypatch.setenv("REDINK_AUTH_TOKEN", "")
+    fake_dist = tmp_path / "dist"
+    fake_dist.mkdir(parents=True, exist_ok=True)
+    (fake_dist / "index.html").write_text("<html><body>RedInk SPA</body></html>", encoding="utf-8")
+
+    runtime_settings = replace(AppSettings.from_env(), frontend_dist=fake_dist)
+    assert runtime_settings.serve_frontend is True
+
+    app = create_app(settings=runtime_settings)
+    app.config["TESTING"] = True
+    client = app.test_client()
+
+    # 缺失产物应返回真实 404 JSON，不回退到 index.html
+    missing_output = client.get("/output/nonexistent_test_file.png")
+    assert missing_output.status_code == 404
+    assert missing_output.get_json() == {"success": False, "error": "Not found"}
+
+    # 普通前端路由仍正常回退到 SPA index.html
+    spa_route = client.get("/settings")
+    assert spa_route.status_code == 200
+    assert b"RedInk SPA" in spa_route.data
+
+
 def test_publish_auto_attaches_history_record_for_local_and_database_modes(
     isolate_test_workspace: Path,
     monkeypatch: pytest.MonkeyPatch,

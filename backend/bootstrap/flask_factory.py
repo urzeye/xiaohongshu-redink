@@ -166,7 +166,7 @@ def _register_root_routes(app: Flask, settings: AppSettings) -> None:
 
         @app.errorhandler(404)
         def _fallback(_error):
-            if request.path.startswith("/api/"):
+            if request.path.startswith("/api/") or request.path.startswith("/output/"):
                 return {"success": False, "error": "Not found"}, 404
             return send_from_directory(static_folder, "index.html")
 
