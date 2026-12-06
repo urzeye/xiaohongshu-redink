@@ -28,9 +28,10 @@ web
 - **后端架构**：Python 3.9+ / Flask / SQLAlchemy / Alembic 统一服务层（默认监听 `http://localhost:12398`）。
 - **部署形态**：支持本地开发直接运行（uv + pnpm）及 Docker Compose 容器化一键部署。
 - **外部生态集成**：
-  - 多模型 API 提供商体系（Gemini/Google GenAI, OpenAI, DashScope/Qwen, Replicate 等，支持 BYOK 自定义配置与环境变量注入）。
-  - 小红书发布生态（集成 VibeSurf 浏览器自动化与 xiaohongshu-mcp 协议通道）。
-  - 数据存储（支持本地 SQLite / YAML 与 Supabase 云端同步）。
+  - 多模型 API 提供商体系（OpenAI 兼容 / DeepSeek / 通义千问 / 智谱 GLM / 火山方舟 / Kimi / SiliconFlow / Google Gemini & GenAI / DashScope / ModelScope / Replicate 等，支持 BYOK 预设解耦、脱敏保护与 `${ENV_VAR}` 注入）。
+  - 联网搜索与网页正文抓取（内置免 Key Bing 及 Firecrawl / Exa / Tavily / Perplexity，具备 SSRF 防护）。
+  - 小红书发布生态（基于本地 `xiaohongshu-mcp` 协议通道与多账号独立凭证管理）。
+  - 数据存储（默认本地 SQLite WAL + YAML 原子写，可选 Supabase 云端同步）。
 
 ## Capabilities and Constraints
 
@@ -50,10 +51,10 @@ web
 
 ## Evidence on Hand
 
-- **产品代码与前端视图**：`frontend/src/views/`（包含 LandingView、HomeView、OutlineView、GenerateView、ResultView、PublishView、ConceptView、TemplateMarketView 等成熟功能界面）。
-- **后端核心架构**：`backend/routes/`、`backend/application/`、`backend/infrastructure/`、`backend/knowledge/`。
-- **视觉与设计资产**：`frontend/public/logo.png`、功能演示图 `images/example-2.png`、`images/example-3.png`、`images/example-4.png`。
-- **内置知识资产**：`backend/knowledge/frameworks/`（27+ 项理论分析框架）、`backend/knowledge/visual_styles/blueprint_style.yaml` 等。
+- **产品代码与前端视图**：`frontend/src/views/`（包含 LandingView、HomeView、OutlineView、GenerateView、ResultView、PublishView、ConceptView、ConceptHistoryView、HistoryView、KnowledgeView、TemplateMarketView、SettingsView）。
+- **后端核心架构**：`backend/bootstrap/`、`backend/routes/`、`backend/interfaces/`、`backend/application/`、`backend/domain/`、`backend/infrastructure/`、`backend/config/`、`backend/knowledge/`。
+- **视觉与设计资产**：`frontend/public/logo.png`、全套 10 张高清深色工坊产品实景图 `docs/assets/01-landing-hero.png` 至 `docs/assets/10-settings-local.png`。
+- **内置知识与模板资产**：`backend/knowledge/`（内置 **34 项理论分析框架**、**13 种图表类型**与 **5 套视觉风格**）以及 `data/template.json`（**273 款爆款模板**）。
 
 ## Product Principles
 
