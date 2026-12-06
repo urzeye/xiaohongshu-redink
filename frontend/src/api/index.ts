@@ -1034,6 +1034,30 @@ export async function scanAllTasks(): Promise<{
 
 // ==================== 配置管理 API ====================
 
+export type ProviderCategory = 'text' | 'image' | 'search'
+
+export interface ConfigFileMeta {
+  path?: string
+  exists?: boolean
+  source?: 'local' | 'example' | 'default' | string
+}
+
+export interface ConfigMeta {
+  storage_mode?: 'yaml' | 'supabase' | string
+  data_dir?: string
+  env_file?: string
+  files?: {
+    text?: ConfigFileMeta
+    image?: ConfigFileMeta
+    search?: ConfigFileMeta
+  }
+  env_overrides?: {
+    auth_enabled?: boolean
+    debug?: boolean
+    redink_data_dir_set?: boolean
+  }
+}
+
 export interface Config {
   text_generation: { active_provider: string; providers: Record<string, any> }
   image_generation: { active_provider: string; providers: Record<string, any> }
@@ -1047,10 +1071,30 @@ export interface Config {
       enabled?: boolean
       base_url?: string
       model?: string
+      api_key?: string
       api_key_masked?: string
       _has_api_key?: boolean
+      _clear_api_key?: boolean
     }>
   }
+}
+
+export interface ConfigResponse {
+  success: boolean
+  config?: Config
+  meta?: ConfigMeta
+  message?: string
+  error?: string
+}
+
+export interface TestConnectionPayload {
+  category?: ProviderCategory
+  type: string
+  provider_name?: string
+  api_key?: string
+  base_url?: string
+  model?: string
+  endpoint_type?: string
 }
 
 export async function downloadHistoryZip(
@@ -1084,7 +1128,7 @@ export async function downloadHistoryZip(
   }
 }
 
-export async function getConfig(): Promise<{ success: boolean; config?: Config; error?: string }> {
+export async function getConfig(): Promise<ConfigResponse> {
   try {
     const response = await axios.get(`${API_BASE_URL}/config`, { timeout: 15000 })
     return response.data
@@ -1102,14 +1146,9 @@ export async function updateConfig(config: Partial<Config>): Promise<{ success: 
   }
 }
 
-export async function testConnection(config: {
-  type: string
-  provider_name?: string
-  api_key?: string
-  base_url?: string
-  model?: string
-  endpoint_type?: string
-}): Promise<{ success: boolean; message?: string; error?: string }> {
+export async function testConnection(
+  config: TestConnectionPayload
+): Promise<{ success: boolean; message?: string; error?: string }> {
   try {
     const response = await axios.post(`${API_BASE_URL}/config/test`, config, { timeout: 35000 })
     return response.data
@@ -1118,7 +1157,9 @@ export async function testConnection(config: {
   }
 }
 
-export async function reloadConfig(): Promise<{ success: boolean; config?: Config; message?: string; error?: string }> {
+export const testConfig = testConnection
+
+export async function reloadConfig(): Promise<ConfigResponse> {
   try {
     const response = await axios.post(`${API_BASE_URL}/config/reload`, {}, { timeout: 15000 })
     return response.data
@@ -1127,7 +1168,7 @@ export async function reloadConfig(): Promise<{ success: boolean; config?: Confi
   }
 }
 
-export async function resetDefaultPresets(): Promise<{ success: boolean; config?: Config; message?: string; error?: string }> {
+export async function resetDefaultPresets(): Promise<ConfigResponse> {
   try {
     const response = await axios.post(`${API_BASE_URL}/config/reset-defaults`, {}, { timeout: 20000 })
     return response.data
