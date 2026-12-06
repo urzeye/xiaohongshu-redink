@@ -1,344 +1,681 @@
 <template>
-  <!-- 服务商编辑/添加弹窗 -->
-  <div v-if="visible" class="modal-overlay" @click="$emit('close')">
-    <div class="modal-content" @click.stop>
-      <div class="modal-header">
-        <h3>{{ modalTitle }}</h3>
-        <button class="close-btn" @click="$emit('close')">×</button>
-      </div>
+  <n-modal
+    :show="visible"
+    :mask-closable="false"
+    :close-on-esc="false"
+    :auto-focus="false"
+    @mask-click="handleRequestClose"
+    @esc="handleRequestClose"
+  >
+    <div
+      class="provider-dialog"
+      role="dialog"
+      aria-modal="true"
+      :aria-labelledby="dialogTitleId"
+    >
+      <header class="provider-dialog-header">
+        <div class="provider-dialog-title-group">
+          <h3 :id="dialogTitleId">{{ modalTitle }}</h3>
+          <span
+            v-if="isDirty"
+            class="dirty-pill"
+          >
+            未保存
+          </span>
+        </div>
+        <button
+          type="button"
+          class="dialog-close-btn"
+          aria-label="关闭弹窗"
+          :disabled="saving"
+          @click="handleRequestClose"
+        >
+          <svg
+            width="18"
+            height="18"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <line x1="18" y1="6" x2="6" y2="18" />
+            <line x1="6" y1="6" x2="18" y2="18" />
+          </svg>
+        </button>
+      </header>
 
-      <div class="modal-body">
-        <!-- 服务商名称（仅添加时显示） -->
-        <div class="form-group" v-if="!isEditing">
-          <label>服务商名称</label>
+      <div class="provider-dialog-scroll">
+        <!-- 控件 ①：快速填充厂商预设（新增模式展示，与底层协议彻底解耦） -->
+        <section
+          v-if="!isEditing && presetList.length > 0"
+          class="preset-section"
+        >
+          <div class="field-label-row">
+            <span class="field-label">快速填充厂商预设</span>
+            <span class="field-tag">可选</span>
+          </div>
+          <div class="preset-grid">
+            <button
+              v-for="preset in presetList"
+              :key="preset.key"
+              type="button"
+              class="preset-chip"
+              :class="{ active: selectedPresetKey === preset.key }"
+              @click="applyPreset(preset)"
+            >
+              {{ preset.label }}
+            </button>
+          </div>
+          <p
+            v-if="activePresetHint"
+            class="field-hint preset-hint"
+          >
+            {{ activePresetHint }}
+          </p>
+          <p
+            v-else
+            class="field-hint"
+          >
+            点选厂商将自动填充推荐的协议、地址、模型与端点，随后可自由微调
+          </p>
+        </section>
+
+        <!-- 服务商名称 -->
+        <div
+          v-if="!isEditing"
+          class="form-field"
+        >
+          <label
+            class="field-label"
+            :for="`${idPrefix}-name`"
+          >
+            服务商标识 <span class="required-mark">*</span>
+          </label>
           <input
+            :id="`${idPrefix}-name`"
             type="text"
-            class="form-input"
+            class="field-input"
+            :class="{ invalid: Boolean(visibleErrors.name) }"
             :value="formData.name"
-            @input="updateField('name', ($event.target as HTMLInputElement).value)"
-            placeholder="例如: openai"
+            placeholder="例如：deepseek、my_openai"
+            autocomplete="off"
+            spellcheck="false"
+            @input="handleNameInput(($event.target as HTMLInputElement).value)"
+            @blur="markTouched('name')"
           />
-          <span class="form-hint">唯一标识，用于区分不同服务商</span>
+          <p
+            v-if="visibleErrors.name"
+            class="field-error"
+            role="alert"
+          >
+            {{ visibleErrors.name }}
+          </p>
+          <p
+            v-else
+            class="field-hint"
+          >
+            唯一配置键名（仅字母、数字、下划线、连字符或点号）
+          </p>
         </div>
 
-        <!-- 类型选择 -->
         <div
-          class="form-group"
-          v-if="showTypeSelect"
+          v-else
+          class="form-field"
         >
-          <label>类型</label>
-          <select
-            class="form-select"
-            :value="formData.type"
-            @change="handleTypeChange(($event.target as HTMLSelectElement).value)"
+          <span class="field-label">服务商标识</span>
+          <div class="field-readonly">
+            <span class="mono-text">{{ formData.name }}</span>
+          </div>
+        </div>
+
+        <!-- 控件 ②：底层协议类型（严格限定后端合法协议枚举） -->
+        <div
+          v-if="showProtocolSelect"
+          class="form-field"
+        >
+          <label
+            class="field-label"
+            :for="`${idPrefix}-protocol`"
           >
-            <option v-for="opt in typeOptions" :key="opt.value" :value="opt.value">
+            底层协议类型 <span class="required-mark">*</span>
+          </label>
+          <select
+            :id="`${idPrefix}-protocol`"
+            class="field-select"
+            :class="{ invalid: Boolean(visibleErrors.type) }"
+            :value="formData.type"
+            @change="handleProtocolChange(($event.target as HTMLSelectElement).value)"
+            @blur="markTouched('type')"
+          >
+            <option
+              v-for="opt in typeOptions"
+              :key="opt.value"
+              :value="opt.value"
+            >
               {{ opt.label }}
             </option>
           </select>
-          <span class="form-hint" v-if="currentPreset && !isEditing">
-            选择后将自动填充默认配置，可自行修改
-          </span>
-        </div>
-
-        <div
-          class="form-group"
-          v-if="showTypeReadonly"
-        >
-          <label>类型</label>
-          <div class="form-input readonly">{{ currentPreset?.label || formData.type }}</div>
-        </div>
-
-        <!-- API Key -->
-        <div
-          class="form-group"
-          v-if="showApiKeyInput"
-        >
-          <label>API Key</label>
-          <input
-            type="text"
-            class="form-input"
-            :value="formData.api_key"
-            @input="updateField('api_key', ($event.target as HTMLInputElement).value)"
-            :placeholder="isEditing && formData._has_api_key ? formData.api_key_masked : '输入 API Key'"
-          />
-          <span class="form-hint" v-if="isEditing && formData._has_api_key">
-            已配置 API Key，留空表示不修改
-          </span>
-          <span
-            class="form-hint"
-            v-if="
-              providerCategory === 'search' &&
-              ['bing', 'firecrawl'].includes(formData.type)
-            "
+          <p
+            v-if="visibleErrors.type"
+            class="field-error"
+            role="alert"
           >
-            Bing（本地抓取）和 Firecrawl 支持无 API Key 运行。
-          </span>
+            {{ visibleErrors.type }}
+          </p>
+          <p
+            v-else-if="currentProtocolOption?.description"
+            class="field-hint"
+          >
+            {{ currentProtocolOption.description }}
+          </p>
         </div>
 
         <div
-          class="form-group"
+          v-else
+          class="form-field"
+        >
+          <span class="field-label">底层协议类型</span>
+          <div class="field-readonly">
+            {{ currentProtocolOption?.label || formData.type }}
+          </div>
+        </div>
+
+        <!-- API Key（密码框 + 显隐切换 + 三态保留/替换/清空 + 脱敏拦截） -->
+        <div
+          v-if="showApiKeyInput"
+          class="form-field"
+        >
+          <div class="field-label-row">
+            <label
+              class="field-label"
+              :for="`${idPrefix}-apikey`"
+            >
+              API Key
+              <span
+                v-if="!isEditing && !allowEmptyApiKey"
+                class="required-mark"
+              >*</span>
+              <span
+                v-else-if="allowEmptyApiKey"
+                class="field-tag"
+              >可选</span>
+            </label>
+
+            <button
+              v-if="isEditing && formData._has_api_key && !formData.clear_api_key"
+              type="button"
+              class="inline-action-btn danger"
+              @click="handleToggleClearKey(true)"
+            >
+              清空已保存密钥
+            </button>
+            <button
+              v-else-if="isEditing && formData._has_api_key && formData.clear_api_key"
+              type="button"
+              class="inline-action-btn"
+              @click="handleToggleClearKey(false)"
+            >
+              撤销清空
+            </button>
+          </div>
+
+          <div
+            v-if="isEditing && formData._has_api_key"
+            class="key-status-bar"
+            :class="keyStatusClass"
+          >
+            <span v-if="formData.clear_api_key">
+              保存后将清空已保存的 API Key
+            </span>
+            <span v-else-if="formData.api_key.trim()">
+              保存后将使用下方新密钥替换已保存密钥
+            </span>
+            <span v-else>
+              已保存密钥：<code class="mono-inline">{{ formData.api_key_masked || '已配置' }}</code>（留空保持不变）
+            </span>
+          </div>
+
+          <div class="password-input-wrap">
+            <input
+              :id="`${idPrefix}-apikey`"
+              :type="showApiKey ? 'text' : 'password'"
+              class="field-input has-suffix"
+              :class="{ invalid: Boolean(visibleErrors.api_key) }"
+              :value="formData.api_key"
+              :disabled="Boolean(formData.clear_api_key)"
+              :placeholder="apiKeyPlaceholder"
+              autocomplete="new-password"
+              spellcheck="false"
+              @input="handleApiKeyInput(($event.target as HTMLInputElement).value)"
+              @blur="markTouched('api_key')"
+            />
+            <button
+              type="button"
+              class="input-suffix-btn"
+              :disabled="Boolean(formData.clear_api_key)"
+              :aria-label="showApiKey ? '隐藏 API Key' : '显示 API Key'"
+              @click="showApiKey = !showApiKey"
+            >
+              <svg
+                v-if="showApiKey"
+                width="16"
+                height="16"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94" />
+                <path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19" />
+                <line x1="1" y1="1" x2="23" y2="23" />
+              </svg>
+              <svg
+                v-else
+                width="16"
+                height="16"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
+                <circle cx="12" cy="12" r="3" />
+              </svg>
+            </button>
+          </div>
+
+          <p
+            v-if="visibleErrors.api_key"
+            class="field-error"
+            role="alert"
+          >
+            {{ visibleErrors.api_key }}
+          </p>
+          <p
+            v-else-if="providerCategory === 'search' && formData.type === 'firecrawl'"
+            class="field-hint"
+          >
+            官方 Firecrawl 云服务需填写 API Key，自建实例可留空。
+          </p>
+        </div>
+
+        <div
           v-else-if="showNoApiKeyRequiredHint"
+          class="form-field"
         >
-          <label>API Key</label>
-          <div class="form-input readonly">Bing（Local）无需 API Key</div>
+          <span class="field-label">API Key</span>
+          <div class="field-readonly">Bing 本地抓取无需 API Key，开箱即用</div>
         </div>
 
-        <!-- Base URL -->
-        <div class="form-group" v-if="showBaseUrl">
-          <label>Base URL</label>
-          <input
-            type="text"
-            class="form-input"
-            :value="formData.base_url"
-            @input="updateField('base_url', ($event.target as HTMLInputElement).value)"
-            :placeholder="baseUrlPlaceholder"
-          />
-          <span class="form-hint" v-if="previewUrl">
-            预览: {{ previewUrl }}
-          </span>
-        </div>
-
-        <!-- 模型 -->
+        <!-- Base URL（放开 google_gemini 可选 Base URL 编辑） -->
         <div
-          class="form-group"
-          v-if="showModel"
+          v-if="showBaseUrl"
+          class="form-field"
         >
-          <label>模型</label>
+          <div class="field-label-row">
+            <label
+              class="field-label"
+              :for="`${idPrefix}-baseurl`"
+            >
+              Base URL
+              <span
+                v-if="isBaseUrlRequired"
+                class="required-mark"
+              >*</span>
+              <span
+                v-else
+                class="field-tag"
+              >可选</span>
+            </label>
+          </div>
           <input
-            type="text"
-            class="form-input"
-            :value="formData.model"
-            @input="updateField('model', ($event.target as HTMLInputElement).value)"
-            :placeholder="modelPlaceholder"
+            :id="`${idPrefix}-baseurl`"
+            type="url"
+            class="field-input"
+            :class="{ invalid: Boolean(visibleErrors.base_url) }"
+            :value="formData.base_url"
+            :placeholder="baseUrlPlaceholder"
+            autocomplete="off"
+            spellcheck="false"
+            @input="updateField('base_url', ($event.target as HTMLInputElement).value)"
+            @blur="markTouched('base_url')"
           />
+          <p
+            v-if="visibleErrors.base_url"
+            class="field-error"
+            role="alert"
+          >
+            {{ visibleErrors.base_url }}
+          </p>
+          <p
+            v-else-if="previewUrl"
+            class="field-hint mono-preview"
+          >
+            请求预览：{{ previewUrl }}
+          </p>
+          <p
+            v-else-if="formData.type === 'google_gemini'"
+            class="field-hint"
+          >
+            留空将使用 Google 官方默认端点；国内用户可填写中转代理或兼容端点地址。
+          </p>
         </div>
 
-        <!-- 端点路径（仅 OpenAI 兼容接口） -->
-        <div class="form-group" v-if="showEndpointType">
-          <label>API 端点路径</label>
+        <!-- 模型名称 -->
+        <div
+          v-if="showModel"
+          class="form-field"
+        >
+          <label
+            class="field-label"
+            :for="`${idPrefix}-model`"
+          >
+            模型名称 <span class="required-mark">*</span>
+          </label>
           <input
+            :id="`${idPrefix}-model`"
             type="text"
-            class="form-input"
-            :value="formData.endpoint_type"
-            @input="updateField('endpoint_type', ($event.target as HTMLInputElement).value)"
-            placeholder="例如: /v1/chat/completions"
+            class="field-input"
+            :class="{ invalid: Boolean(visibleErrors.model) }"
+            :value="formData.model"
+            :placeholder="modelPlaceholder"
+            autocomplete="off"
+            spellcheck="false"
+            @input="updateField('model', ($event.target as HTMLInputElement).value)"
+            @blur="markTouched('model')"
           />
-          <span class="form-hint">
-            默认端点：/v1/chat/completions（大多数 OpenAI 兼容 API 使用此端点）
-          </span>
+          <p
+            v-if="visibleErrors.model"
+            class="field-error"
+            role="alert"
+          >
+            {{ visibleErrors.model }}
+          </p>
+        </div>
+
+        <!-- 端点路径（OpenAI 兼容协议） -->
+        <div
+          v-if="showEndpointType"
+          class="form-field"
+        >
+          <label
+            class="field-label"
+            :for="`${idPrefix}-endpoint`"
+          >
+            API 端点路径
+          </label>
+          <input
+            :id="`${idPrefix}-endpoint`"
+            type="text"
+            class="field-input"
+            :class="{ invalid: Boolean(visibleErrors.endpoint_type) }"
+            :value="formData.endpoint_type"
+            placeholder="例如：/v1/chat/completions"
+            autocomplete="off"
+            spellcheck="false"
+            @input="updateField('endpoint_type', ($event.target as HTMLInputElement).value)"
+            @blur="markTouched('endpoint_type')"
+          />
+          <p
+            v-if="visibleErrors.endpoint_type"
+            class="field-error"
+            role="alert"
+          >
+            {{ visibleErrors.endpoint_type }}
+          </p>
+          <p
+            v-else
+            class="field-hint"
+          >
+            默认 /v1/chat/completions；智谱使用 /v4/chat/completions，火山方舟使用 /chat/completions。
+          </p>
         </div>
       </div>
 
-      <div class="modal-footer">
-        <button class="btn" @click="$emit('close')">取消</button>
+      <!-- 未保存变更关闭确认条 -->
+      <div
+        v-if="showDiscardConfirm"
+        class="discard-banner"
+        role="alert"
+      >
+        <span class="discard-text">当前有未保存的修改，确定放弃并关闭吗？</span>
+        <div class="discard-actions">
+          <button
+            type="button"
+            class="dialog-btn dialog-btn-ghost dialog-btn-sm"
+            @click="showDiscardConfirm = false"
+          >
+            继续编辑
+          </button>
+          <button
+            type="button"
+            class="dialog-btn dialog-btn-danger dialog-btn-sm"
+            @click="confirmDiscardClose"
+          >
+            放弃修改
+          </button>
+        </div>
+      </div>
+
+      <footer class="provider-dialog-footer">
         <button
-          class="btn btn-secondary"
-          @click="$emit('test')"
-          :disabled="testing || (!formData.api_key && !isEditing && !allowEmptyApiKey)"
+          type="button"
+          class="dialog-btn dialog-btn-ghost"
+          :disabled="saving"
+          @click="handleRequestClose"
         >
-          <span v-if="testing" class="spinner-small"></span>
+          取消
+        </button>
+        <button
+          type="button"
+          class="dialog-btn dialog-btn-secondary"
+          :disabled="testing || saving"
+          @click="handleTestClick"
+        >
+          <span
+            v-if="testing"
+            class="btn-spinner"
+          />
           {{ testing ? '测试中...' : '测试连接' }}
         </button>
-        <button class="btn btn-primary" @click="$emit('save')">
-          {{ isEditing ? '保存' : '添加' }}
+        <button
+          type="button"
+          class="dialog-btn dialog-btn-primary"
+          :disabled="saving || testing"
+          @click="handleSaveClick"
+        >
+          <span
+            v-if="saving"
+            class="btn-spinner"
+          />
+          {{ saving ? '保存中...' : isEditing ? '保存修改' : '添加服务商' }}
         </button>
-      </div>
+      </footer>
     </div>
-  </div>
+  </n-modal>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted } from 'vue'
+import { computed, ref, watch } from 'vue'
+import { NModal } from 'naive-ui'
 import {
-  textProviderPresets,
-  imageProviderPresets,
-  searchProviderPresets
+  textPresetList,
+  searchPresetList,
+  validateProviderForm,
+  isApiKeyRequired,
+  normalizeEndpointPath,
+  type ProviderForm,
+  type ProtocolOption,
+  type ProviderPreset,
+  type ValidationErrors
 } from '../../composables/useProviderForm'
 
-/**
- * 服务商编辑/添加弹窗组件
- *
- * 功能：
- * - 添加新服务商
- * - 编辑现有服务商
- * - 测试连接
- * - 预设配置自动填充
- */
-
-// 定义表单数据类型
-interface FormData {
-  name: string
-  type: string
-  api_key: string
-  api_key_masked?: string
-  _has_api_key?: boolean
-  base_url: string
-  model: string
-  endpoint_type?: string
-  enabled?: boolean
-}
-
-// 定义类型选项
-interface TypeOption {
-  value: string
-  label: string
-}
-
-// 定义 Props
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   visible: boolean
   isEditing: boolean
-  formData: FormData
+  formData: ProviderForm
   testing: boolean
-  typeOptions: TypeOption[]
-  providerCategory: 'text' | 'image' | 'search'
-}>()
+  saving?: boolean
+  typeOptions: ProtocolOption[]
+  providerCategory: 'text' | 'search'
+  existingNames?: string[]
+}>(), {
+  saving: false,
+  existingNames: () => []
+})
 
-// 定义 Emits
 const emit = defineEmits<{
   (e: 'close'): void
   (e: 'save'): void
   (e: 'test'): void
-  (e: 'update:formData', data: FormData): void
+  (e: 'update:formData', data: ProviderForm): void
 }>()
 
-function handleEsc(e: KeyboardEvent) {
-  if (e.key === 'Escape' && props.visible) {
-    emit('close')
-  }
+const idPrefix = computed(() => `provider-modal-${props.providerCategory}`)
+const dialogTitleId = computed(() => `${idPrefix.value}-title`)
+
+const showApiKey = ref(false)
+const showDiscardConfirm = ref(false)
+const submitted = ref(false)
+const testAttempted = ref(false)
+const touched = ref<Record<string, boolean>>({})
+const selectedPresetKey = ref('')
+const userEditedName = ref(false)
+const initialSnapshot = ref('')
+
+function snapshotForm(data: ProviderForm): string {
+  return JSON.stringify({
+    name: data.name || '',
+    type: data.type || '',
+    api_key: data.api_key || '',
+    clear_api_key: Boolean(data.clear_api_key),
+    base_url: data.base_url || '',
+    model: data.model || '',
+    endpoint_type: data.endpoint_type || '',
+    enabled: data.enabled
+  })
 }
 
-onMounted(() => {
-  window.addEventListener('keydown', handleEsc)
+watch(
+  () => props.visible,
+  (isOpen) => {
+    if (isOpen) {
+      showApiKey.value = false
+      showDiscardConfirm.value = false
+      submitted.value = false
+      testAttempted.value = false
+      touched.value = {}
+      selectedPresetKey.value = ''
+      userEditedName.value = false
+      initialSnapshot.value = snapshotForm(props.formData)
+    }
+  }
+)
+
+const isDirty = computed(() => {
+  if (!props.visible) return false
+  return snapshotForm(props.formData) !== initialSnapshot.value
 })
 
-onUnmounted(() => {
-  window.removeEventListener('keydown', handleEsc)
+const presetList = computed<ProviderPreset[]>(() => {
+  return props.providerCategory === 'search' ? searchPresetList : textPresetList
 })
 
-const presetMap = computed(() => {
-  if (props.providerCategory === 'image') return imageProviderPresets
-  if (props.providerCategory === 'search') return searchProviderPresets
-  return textProviderPresets
+const activePresetHint = computed(() => {
+  const found = presetList.value.find(p => p.key === selectedPresetKey.value)
+  return found?.hint || ''
 })
 
-// 当前选中的预设
-const currentPreset = computed(() => {
-  return presetMap.value[props.formData.type]
+const currentProtocolOption = computed(() => {
+  return props.typeOptions.find((opt: ProtocolOption) => opt.value === props.formData.type)
 })
 
 const isSearchEditing = computed(() => props.providerCategory === 'search' && props.isEditing)
 
 const modalTitle = computed(() => {
-  if (isSearchEditing.value) return '编辑服务'
-  return props.isEditing ? '编辑服务商' : '添加服务商'
+  if (props.providerCategory === 'search') {
+    return props.isEditing ? '编辑搜索服务商' : '添加搜索服务商'
+  }
+  return props.isEditing ? '编辑文本服务商' : '添加文本服务商'
 })
 
-const showTypeSelect = computed(() => !isSearchEditing.value)
-const showTypeReadonly = computed(() => isSearchEditing.value)
+const showProtocolSelect = computed(() => !isSearchEditing.value)
 const showNoApiKeyRequiredHint = computed(() => {
   return props.providerCategory === 'search' && props.formData.type === 'bing'
 })
 const showApiKeyInput = computed(() => !showNoApiKeyRequiredHint.value)
+const allowEmptyApiKey = computed(() => !isApiKeyRequired(props.providerCategory, props.formData.type))
 
-// 更新表单字段
-function updateField(field: keyof FormData, value: string | boolean) {
-  emit('update:formData', {
-    ...props.formData,
-    [field]: value
-  })
-}
-
-// 处理类型变更（自动填充预设配置）
-function handleTypeChange(newType: string) {
-  const preset = presetMap.value[newType]
-
-  // 如果是编辑模式，只更新类型
-  if (props.isEditing) {
-    updateField('type', newType)
-    return
-  }
-
-  // 添加模式：自动填充预设配置
-  if (preset) {
-    const nextBaseUrl = props.providerCategory === 'search'
-      ? (newType === 'firecrawl' ? (preset.base_url || '') : '')
-      : (preset.base_url || props.formData.base_url)
-
-    emit('update:formData', {
-      ...props.formData,
-      type: newType,
-      base_url: nextBaseUrl,
-      model: preset.model || props.formData.model,
-      endpoint_type: preset.endpoint || props.formData.endpoint_type,
-      // 搜索服务新增时默认保持启用，避免“已添加但在使用页不可选”。
-      enabled: props.providerCategory === 'search' ? (props.formData.enabled ?? true) : props.formData.enabled
-    })
-  } else {
-    updateField('type', newType)
-  }
-}
-
-// 是否显示 Base URL（所有类型都显示，方便自定义）
 const showBaseUrl = computed(() => {
-  if (props.providerCategory === 'search') return props.formData.type === 'firecrawl'
-  // google_gemini 使用原生 SDK，不需要 base_url
-  return props.formData.type !== 'google_gemini'
+  if (props.providerCategory === 'search') {
+    return props.formData.type === 'firecrawl'
+  }
+  // 文本模型全部放开 Base URL 编辑（含 google_gemini 中转/自定义端点）
+  return true
 })
 
-// 是否显示端点类型（仅自定义 OpenAI 兼容接口）
+const isBaseUrlRequired = computed(() => {
+  return props.providerCategory === 'text' && props.formData.type === 'openai_compatible'
+})
+
+const showModel = computed(() => props.providerCategory !== 'search')
+
 const showEndpointType = computed(() => {
-  if (props.providerCategory !== 'text') return false
-  return props.formData.type === 'openai_compatible'
+  return props.providerCategory === 'text' && props.formData.type === 'openai_compatible'
 })
 
-const showModel = computed(() => {
-  return props.providerCategory !== 'search'
+const apiKeyPlaceholder = computed(() => {
+  if (props.formData.clear_api_key) {
+    return '已标记清空密钥，点击上方「撤销清空」可恢复'
+  }
+  if (props.isEditing && props.formData._has_api_key) {
+    return '输入新密钥以替换，或留空保持不变'
+  }
+  if (allowEmptyApiKey.value) {
+    return '可选，输入 API Key'
+  }
+  return '输入 API Key'
 })
 
-const allowEmptyApiKey = computed(() => {
-  return props.providerCategory === 'search' && ['bing', 'firecrawl'].includes(props.formData.type)
+const keyStatusClass = computed(() => {
+  if (props.formData.clear_api_key) return 'clearing'
+  if (props.formData.api_key.trim()) return 'replacing'
+  return 'saved'
 })
 
-// Base URL 占位符
 const baseUrlPlaceholder = computed(() => {
-  const preset = currentPreset.value
-  if (preset?.base_url) {
-    return preset.base_url
-  }
-  if (props.providerCategory === 'search') return '例如: https://api.firecrawl.dev'
-  return '例如: https://api.openai.com'
+  if (props.providerCategory === 'search') return '例如：https://api.firecrawl.dev'
+  if (props.formData.type === 'google_gemini') return '留空默认官方端点，或填写中转地址'
+  return '例如：https://api.openai.com'
 })
 
-// 模型占位符
 const modelPlaceholder = computed(() => {
-  const preset = currentPreset.value
-  if (preset?.model) {
-    return `推荐: ${preset.model}`
-  }
-  return '输入模型名称'
+  if (props.formData.type === 'google_gemini') return '例如：gemini-2.0-flash-exp'
+  return '例如：deepseek-chat、gpt-4o-mini'
 })
 
-// 预览 URL
 const previewUrl = computed(() => {
-  if (!props.formData.base_url) return ''
+  const rawBase = props.formData.base_url.trim()
+  if (!rawBase) return ''
 
   if (props.providerCategory === 'search') {
-    return props.formData.base_url
+    return rawBase
   }
 
-  const baseUrl = props.formData.base_url.replace(/\/+$/, '')
+  const baseUrl = rawBase.replace(/\/+$/, '')
 
   if (props.formData.type === 'google_gemini') {
     const cleanBase = baseUrl.replace(/\/v1beta$/, '').replace(/\/v1$/, '')
-    return `${cleanBase}/v1beta/models/${props.formData.model || '{model}'}:generateContent`
+    return `${cleanBase}/v1beta/models/${props.formData.model.trim() || '{model}'}:generateContent`
   }
 
-  let endpoint = (props.formData.endpoint_type || '/v1/chat/completions').trim()
-  if (endpoint === 'chat') endpoint = '/v1/chat/completions'
-  if (!endpoint.startsWith('/')) endpoint = '/' + endpoint
-
+  let endpoint = normalizeEndpointPath(props.formData.endpoint_type, '/v1/chat/completions')
   if (/\/(v\d+|api\/v\d+)$/i.test(baseUrl) && /^\/v\d+\//i.test(endpoint)) {
     endpoint = endpoint.replace(/^\/v\d+/, '')
   } else if (!/\/(v\d+|api\/v\d+)$/i.test(baseUrl) && !/^\/v\d+\//i.test(endpoint)) {
@@ -347,236 +684,638 @@ const previewUrl = computed(() => {
 
   return `${baseUrl}${endpoint}`
 })
+
+const validationErrors = computed<ValidationErrors>(() => {
+  return validateProviderForm(props.formData, {
+    category: props.providerCategory,
+    isEditing: props.isEditing,
+    existingNames: props.existingNames,
+    forTest: testAttempted.value && !submitted.value
+  })
+})
+
+const visibleErrors = computed<ValidationErrors>(() => {
+  const out: ValidationErrors = {}
+  const all = validationErrors.value
+  const fields: (keyof ValidationErrors)[] = ['name', 'type', 'api_key', 'base_url', 'model', 'endpoint_type']
+  for (const field of fields) {
+    if (all[field] && (submitted.value || testAttempted.value || touched.value[field])) {
+      out[field] = all[field]
+    }
+  }
+  return out
+})
+
+function markTouched(field: keyof ValidationErrors) {
+  touched.value = { ...touched.value, [field]: true }
+}
+
+function updateField<K extends keyof ProviderForm>(field: K, value: ProviderForm[K]) {
+  showDiscardConfirm.value = false
+  emit('update:formData', {
+    ...props.formData,
+    [field]: value
+  })
+}
+
+function handleNameInput(value: string) {
+  userEditedName.value = value.trim().length > 0
+  updateField('name', value)
+}
+
+function handleApiKeyInput(value: string) {
+  showDiscardConfirm.value = false
+  markTouched('api_key')
+  emit('update:formData', {
+    ...props.formData,
+    api_key: value,
+    clear_api_key: value.trim() ? false : props.formData.clear_api_key
+  })
+}
+
+function handleToggleClearKey(shouldClear: boolean) {
+  showDiscardConfirm.value = false
+  markTouched('api_key')
+  emit('update:formData', {
+    ...props.formData,
+    api_key: shouldClear ? '' : props.formData.api_key,
+    clear_api_key: shouldClear
+  })
+}
+
+function suggestUniquePresetName(baseName: string): string {
+  const loweredExisting = new Set(props.existingNames.map((n: string) => n.trim().toLowerCase()))
+  if (!loweredExisting.has(baseName.toLowerCase())) {
+    return baseName
+  }
+  let index = 2
+  while (loweredExisting.has(`${baseName}_${index}`.toLowerCase())) {
+    index += 1
+  }
+  return `${baseName}_${index}`
+}
+
+function applyPreset(preset: ProviderPreset) {
+  showDiscardConfirm.value = false
+  selectedPresetKey.value = preset.key
+
+  const nextName =
+    !props.isEditing && (!userEditedName.value || !props.formData.name.trim())
+      ? suggestUniquePresetName(preset.defaultName)
+      : props.formData.name
+
+  emit('update:formData', {
+    ...props.formData,
+    name: nextName,
+    type: preset.protocol,
+    base_url: preset.base_url,
+    model: preset.model,
+    endpoint_type: preset.endpoint || props.formData.endpoint_type || '/v1/chat/completions',
+    enabled: props.providerCategory === 'search' ? (preset.enabled ?? true) : props.formData.enabled
+  })
+}
+
+function handleProtocolChange(newProtocol: string) {
+  showDiscardConfirm.value = false
+  markTouched('type')
+  const next: ProviderForm = {
+    ...props.formData,
+    type: newProtocol
+  }
+
+  if (props.providerCategory === 'text' && newProtocol === 'openai_compatible' && !next.endpoint_type) {
+    next.endpoint_type = '/v1/chat/completions'
+  }
+  if (props.providerCategory === 'search') {
+    if (newProtocol !== 'firecrawl') {
+      next.base_url = ''
+    }
+    if (newProtocol === 'bing') {
+      next.api_key = ''
+      next.clear_api_key = false
+    }
+  }
+  emit('update:formData', next)
+}
+
+function handleRequestClose() {
+  if (props.saving) return
+  if (isDirty.value) {
+    showDiscardConfirm.value = true
+    return
+  }
+  emit('close')
+}
+
+function confirmDiscardClose() {
+  showDiscardConfirm.value = false
+  emit('close')
+}
+
+function handleTestClick() {
+  testAttempted.value = true
+  const errs = validateProviderForm(props.formData, {
+    category: props.providerCategory,
+    isEditing: props.isEditing,
+    existingNames: props.existingNames,
+    forTest: true
+  })
+  if (Object.keys(errs).length > 0) return
+  emit('test')
+}
+
+function handleSaveClick() {
+  submitted.value = true
+  const errs = validateProviderForm(props.formData, {
+    category: props.providerCategory,
+    isEditing: props.isEditing,
+    existingNames: props.existingNames,
+    forTest: false
+  })
+  if (Object.keys(errs).length > 0) return
+  emit('save')
+}
 </script>
 
 <style scoped>
-/* 模态框遮罩 - 深色主题适配 */
-.modal-overlay {
-  position: fixed;
-  inset: 0;
-  background: rgba(0, 0, 0, 0.8);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: 1000;
-  padding: 20px;
-}
-
-/* 模态框内容 - 使用设计系统变量 */
-.modal-content {
+.provider-dialog {
+  width: min(560px, calc(100vw - 32px));
+  max-height: 88vh;
   background: var(--bg-card);
+  border: 1px solid var(--border-color);
   border-radius: var(--radius-lg);
-  width: 100%;
-  max-width: 500px;
-  max-height: 90vh;
-  overflow: hidden;
+  box-shadow: var(--shadow-lg);
   display: flex;
   flex-direction: column;
-  box-shadow: var(--shadow-lg);
-  border: 1px solid var(--border-color);
+  overflow: hidden;
+  color: var(--text-main);
 }
 
-/* 头部 */
-.modal-header {
+.provider-dialog-header {
   padding: 20px 24px;
   border-bottom: 1px solid var(--border-color);
   display: flex;
-  justify-content: space-between;
   align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-shrink: 0;
 }
 
-.modal-header h3 {
+.provider-dialog-title-group {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.provider-dialog-header h3 {
   margin: 0;
-  font-size: var(--h4-size);
-  font-weight: var(--h4-weight);
-  color: var(--text-main);
-}
-
-.close-btn {
-  background: none;
-  border: none;
-  font-size: 24px;
-  cursor: pointer;
-  color: var(--text-sub);
-  padding: 0;
-  line-height: 1;
-  transition: color var(--transition-fast);
-}
-
-.close-btn:hover {
-  color: var(--text-main);
-}
-
-/* 主体 */
-.modal-body {
-  padding: 24px;
-  overflow-y: auto;
-  flex: 1;
-}
-
-/* 表单组 */
-.form-group {
-  margin-bottom: 20px;
-}
-
-.form-group:last-child {
-  margin-bottom: 0;
-}
-
-.form-group label {
-  display: block;
-  font-size: var(--small-size);
+  font-size: 17px;
   font-weight: 600;
   color: var(--text-main);
-  margin-bottom: 8px;
+  letter-spacing: -0.01em;
 }
 
-/* 输入框 - 深色主题 WCAG AA 对比度 */
-.form-input {
+.dirty-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: var(--radius-pill);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--color-warning);
+  background: var(--color-warning-bg);
+  border: 1px solid var(--color-warning-border);
+}
+
+.dialog-close-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-sub);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background-color var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast);
+  flex-shrink: 0;
+}
+
+.dialog-close-btn:hover:not(:disabled) {
+  background: var(--bg-elevated);
+  border-color: var(--border-color);
+  color: var(--text-main);
+}
+
+.dialog-close-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.provider-dialog-scroll {
+  padding: 22px 24px;
+  overflow-y: auto;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.preset-section {
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.preset-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.preset-chip {
+  min-height: 32px;
+  padding: 6px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-color);
+  background: var(--bg-elevated);
+  color: var(--text-sub);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color var(--transition-fast), color var(--transition-fast), background-color var(--transition-fast);
+}
+
+.preset-chip:hover {
+  border-color: var(--border-hover);
+  color: var(--text-main);
+}
+
+.preset-chip.active {
+  background: var(--primary-light);
+  border-color: var(--primary);
+  color: var(--primary);
+  font-weight: 600;
+}
+
+.preset-hint {
+  color: var(--color-info);
+}
+
+.form-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.field-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.field-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-main);
+}
+
+.required-mark {
+  color: var(--primary);
+  font-weight: 700;
+}
+
+.field-tag {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-color);
+  padding: 1px 6px;
+  border-radius: var(--radius-xs);
+}
+
+.field-input,
+.field-select {
   width: 100%;
-  padding: 12px 14px;
+  min-height: 40px;
+  padding: 9px 12px;
   border: 1px solid var(--border-color);
   border-radius: var(--radius-sm);
-  font-size: var(--small-size);
+  font-size: 14px;
   background: var(--bg-input);
   color: var(--text-main);
-  transition: all var(--transition-fast);
+  transition: border-color var(--transition-fast), box-shadow var(--transition-fast), background-color var(--transition-fast);
 }
 
-.form-input::placeholder {
+.field-input::placeholder {
   color: var(--text-placeholder);
 }
 
-.form-input:focus {
+.field-input:focus,
+.field-select:focus {
   outline: none;
   border-color: var(--primary);
   box-shadow: 0 0 0 3px var(--primary-fade);
-  background: var(--bg-elevated);
+  background: var(--bg-card);
 }
 
-.form-input.readonly {
-  cursor: default;
-  color: var(--text-sub);
-  background: var(--bg-elevated);
+.field-input.invalid,
+.field-select.invalid {
+  border-color: var(--color-error);
 }
 
-/* 下拉选择框 - 深色主题 */
-.form-select {
-  width: 100%;
-  padding: 12px 14px;
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm);
-  font-size: var(--small-size);
-  background: var(--bg-input);
-  color: var(--text-main);
+.field-input:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.field-select {
   cursor: pointer;
-  transition: all var(--transition-fast);
   appearance: none;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23A1A1AA' stroke-width='2'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
+  padding-right: 34px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2371717a' stroke-width='2.2'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
   background-repeat: no-repeat;
   background-position: right 12px center;
 }
 
-.form-select:focus {
-  outline: none;
-  border-color: var(--primary);
-  box-shadow: 0 0 0 3px var(--primary-fade);
-}
-
-.form-select option {
+.field-select option {
   background: var(--bg-card);
   color: var(--text-main);
 }
 
-.form-hint {
-  display: block;
-  font-size: var(--caption-size);
+.field-readonly {
+  min-height: 40px;
+  padding: 9px 12px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
   color: var(--text-sub);
-  margin-top: 6px;
-  line-height: 1.5;
+  font-size: 14px;
+  display: flex;
+  align-items: center;
 }
 
-.checkbox-label {
-  display: inline-flex !important;
+.mono-text,
+.mono-inline,
+.mono-preview {
+  font-family: var(--font-mono);
+}
+
+.mono-inline {
+  font-size: 12px;
+  padding: 1px 5px;
+  border-radius: var(--radius-xs);
+  background: var(--bg-input);
+  border: 1px solid var(--border-color);
+  color: var(--text-main);
+}
+
+.password-input-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.field-input.has-suffix {
+  padding-right: 44px;
+}
+
+.input-suffix-btn {
+  position: absolute;
+  right: 4px;
+  width: 34px;
+  height: 34px;
+  border: none;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-sub);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: color var(--transition-fast), background-color var(--transition-fast);
+}
+
+.input-suffix-btn:hover:not(:disabled) {
+  color: var(--text-main);
+  background: var(--bg-hover);
+}
+
+.input-suffix-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.key-status-bar {
+  font-size: 12px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-color);
+  background: var(--bg-elevated);
+  color: var(--text-sub);
+  line-height: 1.45;
+}
+
+.key-status-bar.replacing {
+  color: var(--color-info);
+  background: var(--color-info-bg);
+  border-color: var(--color-info-border);
+}
+
+.key-status-bar.clearing {
+  color: var(--color-warning);
+  background: var(--color-warning-bg);
+  border-color: var(--color-warning-border);
+}
+
+.inline-action-btn {
+  border: none;
+  background: transparent;
+  padding: 4px 8px;
+  min-height: 28px;
+  border-radius: var(--radius-xs);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-sub);
+  cursor: pointer;
+  transition: color var(--transition-fast), background-color var(--transition-fast);
+}
+
+.inline-action-btn:hover {
+  color: var(--text-main);
+  background: var(--bg-elevated);
+}
+
+.inline-action-btn.danger {
+  color: var(--color-error);
+}
+
+.inline-action-btn.danger:hover {
+  background: var(--color-error-bg);
+}
+
+.field-hint {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-secondary);
+  line-height: 1.5;
+  word-break: break-all;
+}
+
+.field-error {
+  margin: 0;
+  font-size: 12px;
+  color: var(--color-error);
+  line-height: 1.45;
+}
+
+.discard-banner {
+  padding: 12px 24px;
+  background: var(--color-warning-bg);
+  border-top: 1px solid var(--color-warning-border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.discard-text {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--color-warning);
+}
+
+.discard-actions {
+  display: flex;
   align-items: center;
   gap: 8px;
-  margin-bottom: 0 !important;
 }
 
-/* 底部 */
-.modal-footer {
+.provider-dialog-footer {
   padding: 16px 24px;
   border-top: 1px solid var(--border-color);
   display: flex;
+  align-items: center;
   justify-content: flex-end;
-  gap: 12px;
+  gap: 10px;
+  flex-shrink: 0;
 }
 
-/* 按钮样式 - 深色主题 */
-.btn {
-  padding: 10px 18px;
+.dialog-btn {
+  min-height: 36px;
+  padding: 8px 16px;
   border-radius: var(--radius-sm);
-  font-size: var(--small-size);
-  font-weight: 500;
+  font-size: 13px;
+  font-weight: 600;
   cursor: pointer;
-  border: 1px solid var(--border-color);
-  background: var(--bg-elevated);
-  color: var(--text-main);
-  transition: all var(--transition-fast);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), transform var(--transition-fast);
 }
 
-.btn:hover {
-  background: var(--bg-card);
-  border-color: var(--border-hover);
+.dialog-btn-sm {
+  min-height: 32px;
+  padding: 5px 12px;
+  font-size: 12px;
 }
 
-.btn-primary {
-  background: var(--primary);
-  border-color: var(--primary);
-  color: var(--text-on-primary, #ffffff);
-  box-shadow: var(--primary-glow);
-}
-
-.btn-primary:hover {
-  background: var(--primary-hover);
-  transform: translateY(-1px);
-}
-
-.btn-secondary {
-  background: var(--bg-elevated);
-  border-color: var(--border-color);
+.dialog-btn-ghost {
+  background: transparent;
+  border: 1px solid transparent;
   color: var(--text-sub);
 }
 
-.btn-secondary:hover {
-  background: var(--bg-card);
+.dialog-btn-ghost:hover:not(:disabled) {
+  background: var(--bg-elevated);
+  border-color: var(--border-color);
   color: var(--text-main);
+}
+
+.dialog-btn-secondary {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-color);
+  color: var(--text-main);
+}
+
+.dialog-btn-secondary:hover:not(:disabled) {
+  background: var(--bg-card);
   border-color: var(--border-hover);
 }
 
-.btn:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-  transform: none;
+.dialog-btn-primary {
+  background: var(--primary);
+  border: 1px solid var(--primary);
+  color: var(--text-on-primary);
+  box-shadow: 0 4px 12px rgba(255, 36, 66, 0.26);
 }
 
-/* 加载动画 */
-.spinner-small {
-  display: inline-block;
-  width: 14px;
-  height: 14px;
+.dialog-btn-primary:hover:not(:disabled) {
+  background: var(--primary-hover);
+  border-color: var(--primary-hover);
+  transform: translateY(-1px);
+}
+
+.dialog-btn-danger {
+  background: var(--color-error);
+  border: 1px solid var(--color-error);
+  color: var(--text-on-primary);
+}
+
+.dialog-btn-danger:hover:not(:disabled) {
+  opacity: 0.92;
+}
+
+.dialog-btn:disabled {
+  opacity: 0.52;
+  cursor: not-allowed;
+  transform: none;
+  box-shadow: none;
+}
+
+.btn-spinner {
+  width: 13px;
+  height: 13px;
   border: 2px solid currentColor;
   border-top-color: transparent;
   border-radius: 50%;
-  animation: spin 1s linear infinite;
-  margin-right: 6px;
+  animation: dialog-spin 0.8s linear infinite;
 }
 
-@keyframes spin {
+@keyframes dialog-spin {
   to {
     transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dialog-btn-primary:hover:not(:disabled) {
+    transform: none;
+  }
+}
+
+@media (max-width: 560px) {
+  .provider-dialog-header,
+  .provider-dialog-scroll,
+  .provider-dialog-footer,
+  .discard-banner {
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+
+  .provider-dialog-footer {
+    flex-wrap: wrap;
   }
 }
 </style>

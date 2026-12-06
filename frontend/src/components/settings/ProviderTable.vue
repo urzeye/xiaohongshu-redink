@@ -1,4 +1,5 @@
 <template>
+  <!-- 搜索服务商列表 -->
   <div
     v-if="providerCategory === 'search'"
     class="search-provider-list"
@@ -8,7 +9,6 @@
       :key="name"
       class="search-provider-row"
       :class="{ active: activeProvider === name }"
-      @click="$emit('activate', name)"
     >
       <div class="search-provider-main">
         <span
@@ -59,14 +59,37 @@
             <path d="M7 3v17l9-4.6-4.4-3 4.4-3.2L7 3Z" />
           </svg>
         </span>
+
         <div class="search-provider-text">
-          <span class="search-provider-name">{{ getProviderDisplayName(name, provider) }}</span>
-          <span
-            v-if="shouldShowProviderType(name, provider)"
-            class="search-provider-type"
-          >
-            {{ getProviderTypeLabel(name, provider) }}
-          </span>
+          <div class="search-provider-heading">
+            <span class="search-provider-name">{{ getProviderDisplayName(name, provider) }}</span>
+            <span
+              v-if="activeProvider === name"
+              class="default-seal-badge"
+            >
+              当前默认
+            </span>
+          </div>
+          <div class="search-provider-meta">
+            <span
+              v-if="shouldShowProviderType(name, provider)"
+              class="meta-item"
+            >
+              {{ getProviderTypeLabel(name, provider) }}
+            </span>
+            <span
+              v-if="provider.api_key_masked"
+              class="meta-item mono-text"
+            >
+              {{ provider.api_key_masked }}
+            </span>
+            <span
+              v-else-if="getProviderType(name, provider) === 'bing'"
+              class="meta-item"
+            >
+              免 API Key
+            </span>
+          </div>
         </div>
       </div>
 
@@ -75,180 +98,61 @@
           class="search-status"
           :class="getSearchStatusMeta(name, provider).className"
         >
+          <span
+            class="status-dot"
+            aria-hidden="true"
+          />
           {{ getSearchStatusMeta(name, provider).text }}
         </span>
 
-        <n-tooltip trigger="hover">
-          <template #trigger>
-            <button
-              class="search-action-btn"
-              @click.stop="$emit('edit', name, provider)"
-            >
-              <svg
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-              >
-                <line
-                  x1="4"
-                  y1="21"
-                  x2="10"
-                  y2="21"
-                />
-                <line
-                  x1="4"
-                  y1="14"
-                  x2="14"
-                  y2="14"
-                />
-                <line
-                  x1="4"
-                  y1="7"
-                  x2="20"
-                  y2="7"
-                />
-                <circle
-                  cx="14"
-                  cy="21"
-                  r="2"
-                />
-                <circle
-                  cx="18"
-                  cy="14"
-                  r="2"
-                />
-                <circle
-                  cx="8"
-                  cy="7"
-                  r="2"
-                />
-              </svg>
-            </button>
-          </template>
-          编辑服务
-        </n-tooltip>
-
-        <n-tooltip trigger="hover">
-          <template #trigger>
-            <button
-              class="search-action-btn"
-              @click.stop="$emit('test', name, provider)"
-            >
-              <svg
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-              >
-                <path
-                  d="M12 21s-6.7-4.6-8.8-8.1A5.6 5.6 0 0 1 12 5a5.6 5.6 0 0 1 8.8 7.9C18.7 16.4 12 21 12 21Z"
-                />
-                <path d="M3 12h4l2-3 3 6 2-3h7" />
-              </svg>
-            </button>
-          </template>
-          测试连接
-        </n-tooltip>
-
-        <n-popconfirm
-          v-if="canDelete"
-          positive-text="删除"
-          negative-text="取消"
-          @positive-click="$emit('delete', name)"
-        >
-          <template #trigger>
-            <button
-              class="search-action-btn danger"
-              title="删除此服务商"
-              @click.stop
-            >
-              <svg
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-              >
-                <polyline points="3 6 5 6 21 6" />
-                <path
-                  d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"
-                />
-              </svg>
-            </button>
-          </template>
-          确定要删除搜索服务「{{ getProviderDisplayName(name, provider) }}」吗？
-        </n-popconfirm>
-      </div>
-    </div>
-  </div>
-
-  <div
-    v-else
-    class="provider-table"
-  >
-    <div class="table-header">
-      <div class="col-status">状态</div>
-      <div class="col-name">名称</div>
-      <div class="col-model">模型</div>
-      <div class="col-apikey">API Key</div>
-      <div class="col-actions">操作</div>
-    </div>
-    <div
-      v-for="(provider, name) in providers"
-      :key="name"
-      class="table-row"
-      :class="{ active: activeProvider === name }"
-    >
-      <div class="col-status">
         <button
+          v-if="activeProvider !== name"
+          type="button"
           class="btn-activate"
-          :class="{ active: activeProvider === name }"
+          :disabled="busy || isRowTesting(name)"
           @click="$emit('activate', name)"
-          :disabled="activeProvider === name"
         >
-          {{ activeProvider === name ? '已激活' : '激活' }}
+          设为默认
         </button>
-      </div>
-      <div class="col-name">
-        <span class="table-provider-name">{{ name }}</span>
-      </div>
-      <div class="col-model">
-        <span class="model-name">{{ provider.model }}</span>
-      </div>
-      <div class="col-apikey">
-        <span
-          class="apikey-masked"
-          :class="{ empty: !provider.api_key_masked }"
-        >
-          {{ provider.api_key_masked || '未配置 Key' }}
-        </span>
-      </div>
-      <div class="col-actions">
+
         <n-tooltip trigger="hover">
           <template #trigger>
             <button
+              type="button"
               class="btn-icon"
+              :disabled="isRowTesting(name) || busy"
+              :aria-label="`测试 ${getProviderDisplayName(name, provider)} 连接`"
               @click="$emit('test', name, provider)"
             >
+              <span
+                v-if="isRowTesting(name)"
+                class="row-spinner"
+              />
               <svg
+                v-else
                 width="16"
                 height="16"
                 viewBox="0 0 24 24"
                 fill="none"
                 stroke="currentColor"
                 stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
               >
-                <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline>
+                <polyline points="22 12 18 12 15 21 9 3 6 12 2 12" />
               </svg>
             </button>
           </template>
-          测试连接
+          {{ isRowTesting(name) ? '正在测试连接...' : '测试连接' }}
         </n-tooltip>
 
         <n-tooltip trigger="hover">
           <template #trigger>
             <button
+              type="button"
               class="btn-icon"
+              :disabled="busy"
+              :aria-label="`编辑 ${getProviderDisplayName(name, provider)}`"
               @click="$emit('edit', name, provider)"
             >
               <svg
@@ -258,30 +162,29 @@
                 fill="none"
                 stroke="currentColor"
                 stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
               >
-                <path
-                  d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"
-                ></path>
-                <path
-                  d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"
-                ></path>
+                <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
+                <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />
               </svg>
             </button>
           </template>
-          编辑
+          编辑配置
         </n-tooltip>
 
         <n-popconfirm
           v-if="canDelete"
-          positive-text="删除"
+          positive-text="确认删除"
           negative-text="取消"
           @positive-click="$emit('delete', name)"
         >
           <template #trigger>
             <button
+              type="button"
               class="btn-icon danger"
-              title="删除此服务商"
-              @click.stop
+              :disabled="busy || isRowTesting(name)"
+              :aria-label="`删除 ${getProviderDisplayName(name, provider)}`"
             >
               <svg
                 width="16"
@@ -290,20 +193,260 @@
                 fill="none"
                 stroke="currentColor"
                 stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
               >
-                <polyline points="3 6 5 6 21 6"></polyline>
-                <path
-                  d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"
-                ></path>
+                <polyline points="3 6 5 6 21 6" />
+                <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
               </svg>
             </button>
           </template>
-          确定要删除服务商「{{ getProviderDisplayName(name, provider) }}」吗？
+          {{
+            activeProvider === name
+              ? `确定删除当前默认搜索服务「${getProviderDisplayName(name, provider)}」吗？删除后将自动切换至其他可用服务。`
+              : `确定删除搜索服务「${getProviderDisplayName(name, provider)}」吗？`
+          }}
         </n-popconfirm>
+        <n-tooltip
+          v-else
+          trigger="hover"
+        >
+          <template #trigger>
+            <button
+              type="button"
+              class="btn-icon danger"
+              disabled
+              aria-label="至少保留一个搜索服务"
+            >
+              <svg
+                width="16"
+                height="16"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <polyline points="3 6 5 6 21 6" />
+                <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+              </svg>
+            </button>
+          </template>
+          至少需要保留一个搜索服务
+        </n-tooltip>
       </div>
     </div>
-    <div v-if="!providers || Object.keys(providers).length === 0" class="empty-providers-placeholder">
-      <p class="empty-hint">暂无配置的服务商。可点击右上角「添加服务商」或上方「载入推荐预设服务商」。</p>
+
+    <div
+      v-if="providerCount === 0"
+      class="empty-providers-placeholder"
+    >
+      <p class="empty-hint">暂无搜索服务配置，可点击右上角「添加服务商」或前往「本地配置与安全」载入推荐预设。</p>
+    </div>
+  </div>
+
+  <!-- 文本 / 图片模型服务商列表 -->
+  <div
+    v-else
+    class="provider-table-shell"
+  >
+    <div class="provider-table-scroll">
+      <div class="provider-table">
+        <div class="table-header">
+          <div class="col-status">状态</div>
+          <div class="col-name">服务商</div>
+          <div class="col-model">模型</div>
+          <div class="col-apikey">API Key</div>
+          <div class="col-actions">操作</div>
+        </div>
+
+        <div
+          v-for="(provider, name) in providers"
+          :key="name"
+          class="table-row"
+          :class="{ active: activeProvider === name }"
+        >
+          <div class="col-status">
+            <button
+              type="button"
+              class="btn-activate"
+              :class="{ active: activeProvider === name }"
+              :disabled="activeProvider === name || busy"
+              @click="$emit('activate', name)"
+            >
+              {{ activeProvider === name ? '已激活' : '激活' }}
+            </button>
+          </div>
+
+          <div class="col-name">
+            <div class="name-stack">
+              <span
+                class="table-provider-name"
+                :title="name"
+              >
+                {{ name }}
+              </span>
+              <span class="protocol-tag">
+                {{ getModelProtocolLabel(provider) }}
+              </span>
+            </div>
+          </div>
+
+          <div class="col-model">
+            <span class="mobile-field-label">模型</span>
+            <span
+              class="model-name"
+              :title="provider.model || '未设置模型'"
+            >
+              {{ provider.model || '未设置模型' }}
+            </span>
+          </div>
+
+          <div class="col-apikey">
+            <span class="mobile-field-label">API Key</span>
+            <span
+              class="apikey-masked"
+              :class="{ empty: !hasConfiguredKey(provider) }"
+              :title="provider.api_key_masked || '未配置 Key'"
+            >
+              {{ provider.api_key_masked || '未配置 Key' }}
+            </span>
+          </div>
+
+          <div class="col-actions">
+            <n-tooltip trigger="hover">
+              <template #trigger>
+                <button
+                  type="button"
+                  class="btn-icon"
+                  :disabled="isRowTesting(name) || busy"
+                  :aria-label="`测试 ${name} 连接`"
+                  @click="$emit('test', name, provider)"
+                >
+                  <span
+                    v-if="isRowTesting(name)"
+                    class="row-spinner"
+                  />
+                  <svg
+                    v-else
+                    width="16"
+                    height="16"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <polyline points="22 12 18 12 15 21 9 3 6 12 2 12" />
+                  </svg>
+                </button>
+              </template>
+              {{ isRowTesting(name) ? '正在测试连接...' : '测试连接' }}
+            </n-tooltip>
+
+            <n-tooltip trigger="hover">
+              <template #trigger>
+                <button
+                  type="button"
+                  class="btn-icon"
+                  :disabled="busy"
+                  :aria-label="`编辑 ${name}`"
+                  @click="$emit('edit', name, provider)"
+                >
+                  <svg
+                    width="16"
+                    height="16"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
+                    <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />
+                  </svg>
+                </button>
+              </template>
+              编辑配置
+            </n-tooltip>
+
+            <n-popconfirm
+              v-if="canDelete"
+              positive-text="确认删除"
+              negative-text="取消"
+              @positive-click="$emit('delete', name)"
+            >
+              <template #trigger>
+                <button
+                  type="button"
+                  class="btn-icon danger"
+                  :disabled="busy || isRowTesting(name)"
+                  :aria-label="`删除 ${name}`"
+                >
+                  <svg
+                    width="16"
+                    height="16"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <polyline points="3 6 5 6 21 6" />
+                    <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+                  </svg>
+                </button>
+              </template>
+              {{
+                activeProvider === name
+                  ? `确定删除当前激活的服务商「${name}」吗？删除后将自动切换至下一个可用服务商。`
+                  : `确定删除服务商「${name}」吗？`
+              }}
+            </n-popconfirm>
+            <n-tooltip
+              v-else
+              trigger="hover"
+            >
+              <template #trigger>
+                <button
+                  type="button"
+                  class="btn-icon danger"
+                  disabled
+                  aria-label="至少保留一个服务商"
+                >
+                  <svg
+                    width="16"
+                    height="16"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <polyline points="3 6 5 6 21 6" />
+                    <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+                  </svg>
+                </button>
+              </template>
+              至少需要保留一个服务商
+            </n-tooltip>
+          </div>
+        </div>
+
+        <div
+          v-if="providerCount === 0"
+          class="empty-providers-placeholder"
+        >
+          <p class="empty-hint">
+            暂无配置的服务商。可点击右上角「添加服务商」或前往「本地配置与安全」载入官方推荐预设。
+          </p>
+        </div>
+      </div>
     </div>
   </div>
 </template>
@@ -311,27 +454,27 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { NTooltip, NPopconfirm } from 'naive-ui'
+import {
+  getProtocolShortLabel,
+  normalizeProtocolType,
+  providerHasKey,
+  type Provider
+} from '../../composables/useProviderForm'
 
-interface Provider {
-  type: string
-  model: string
-  base_url?: string
-  api_key?: string
-  api_key_masked?: string
-  enabled?: boolean
-  _has_api_key?: boolean
-}
-
-type SearchTestStatus = 'idle' | 'testing' | 'success' | 'failed'
+export type SearchTestStatus = 'idle' | 'testing' | 'success' | 'failed'
 
 const props = withDefaults(defineProps<{
   providers: Record<string, Provider>
   activeProvider: string
   providerCategory?: 'text' | 'image' | 'search'
   searchStatuses?: Record<string, SearchTestStatus>
+  testingKeys?: Record<string, boolean>
+  busy?: boolean
 }>(), {
   providerCategory: 'text',
-  searchStatuses: () => ({})
+  searchStatuses: () => ({}),
+  testingKeys: () => ({}),
+  busy: false
 })
 
 defineEmits<{
@@ -341,14 +484,28 @@ defineEmits<{
   (e: 'test', name: string, provider: Provider): void
 }>()
 
-const canDelete = computed(() => Object.keys(props.providers).length > 1)
+const providerCount = computed(() => Object.keys(props.providers || {}).length)
+const canDelete = computed(() => providerCount.value > 1)
 
 const SEARCH_PROVIDER_LABELS: Record<string, string> = {
   perplexity: 'Perplexity',
   exa: 'Exa',
   tavily: 'Tavily',
   firecrawl: 'Firecrawl',
-  bing: 'Bing (Local)',
+  bing: 'Bing (本地抓取)'
+}
+
+function isRowTesting(name: string): boolean {
+  return Boolean(props.testingKeys[name] || props.searchStatuses[name] === 'testing')
+}
+
+function hasConfiguredKey(provider: Provider): boolean {
+  return providerHasKey(provider)
+}
+
+function getModelProtocolLabel(provider: Provider): string {
+  const category = props.providerCategory === 'image' ? 'image' : 'text'
+  return getProtocolShortLabel(normalizeProtocolType(category, provider.type))
 }
 
 function getProviderType(name: string, provider: Provider): string {
@@ -378,56 +535,63 @@ function shouldShowProviderType(name: string, provider: Provider): boolean {
   return normalizedName.length > 0 && normalizedName !== getProviderType(name, provider)
 }
 
+/**
+ * 诚实展示搜索服务商连通性状态：
+ * - 只有真实测试通过后才显示绿色「已连接」；
+ * - 未测试时明确区分「已配置（未测试）」与「未配置 Key」，杜绝虚假绿灯误导。
+ */
 function getSearchStatusMeta(name: string, provider: Provider): { text: string; className: string } {
+  if (isRowTesting(name)) {
+    return { text: '测试中', className: 'testing' }
+  }
+
   const status = props.searchStatuses[name]
-  if (status === 'testing') return { text: '测试中', className: 'testing' }
-  if (status === 'success') return { text: '已连接', className: 'connected' }
-  if (status === 'failed') return { text: '连接失败', className: 'failed' }
-
-  const providerType = getProviderType(name, provider)
-  const hasApiKey = Boolean(provider._has_api_key || String(provider.api_key_masked || '').trim())
-  const allowEmptyApiKey = providerType === 'bing' || providerType === 'firecrawl'
-  const providerEnabled = provider.enabled !== false
-
-  if (providerEnabled && (allowEmptyApiKey || hasApiKey)) {
+  if (status === 'success') {
     return { text: '已连接', className: 'connected' }
   }
-
-  if (!hasApiKey && !allowEmptyApiKey) {
-    return { text: '未配置', className: 'pending' }
+  if (status === 'failed') {
+    return { text: '连接失败', className: 'failed' }
   }
 
-  return { text: '未测试', className: 'idle' }
+  const providerType = getProviderType(name, provider)
+  const hasKey = hasConfiguredKey(provider)
+  const allowEmptyApiKey = providerType === 'bing' || providerType === 'firecrawl'
+
+  if (!hasKey && !allowEmptyApiKey) {
+    return { text: '未配置 Key', className: 'unconfigured' }
+  }
+
+  return { text: '已配置（未测试）', className: 'configured' }
 }
 </script>
 
 <style scoped>
+/* ========== 搜索服务商列表 ========== */
 .search-provider-list {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 12px;
 }
 
 .search-provider-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 16px 18px;
+  gap: 16px;
+  padding: 14px 16px;
   border: 1px solid var(--border-color);
-  border-radius: var(--radius-lg);
-  background: var(--bg-card);
-  cursor: pointer;
-  transition: all var(--transition-fast);
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+  transition: border-color var(--transition-fast), background-color var(--transition-fast);
 }
 
 .search-provider-row:hover {
   border-color: var(--border-hover);
-  background: var(--bg-hover);
 }
 
 .search-provider-row.active {
-  border-color: var(--color-success-border);
-  background: color-mix(in srgb, var(--color-success-bg) 35%, var(--bg-card));
+  border-color: rgba(255, 36, 66, 0.42);
+  background: var(--primary-fade);
 }
 
 .search-provider-main {
@@ -435,36 +599,71 @@ function getSearchStatusMeta(name: string, provider: Provider): { text: string; 
   align-items: center;
   gap: 12px;
   min-width: 0;
+  flex: 1;
 }
 
 .search-provider-text {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
   min-width: 0;
 }
 
+.search-provider-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
 .search-provider-name {
-  font-size: 16px;
+  font-size: 15px;
   font-weight: 600;
   color: var(--text-main);
   white-space: nowrap;
 }
 
-.search-provider-type {
+.default-seal-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: var(--radius-pill);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--primary);
+  background: var(--primary-light);
+  border: 1px solid rgba(255, 36, 66, 0.35);
+}
+
+.search-provider-meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
   font-size: 12px;
-  color: var(--text-sub);
-  line-height: 1.2;
+  color: var(--text-secondary);
+}
+
+.meta-item {
+  line-height: 1.3;
+}
+
+.mono-text {
+  font-family: var(--font-mono);
 }
 
 .provider-logo {
-  width: 30px;
-  height: 30px;
-  border-radius: 50%;
+  width: 34px;
+  height: 34px;
+  border-radius: var(--radius-sm);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
+  border: 1px solid var(--border-color);
+  background: var(--bg-card);
+  color: var(--text-sub);
 }
 
 .provider-logo svg {
@@ -478,28 +677,23 @@ function getSearchStatusMeta(name: string, provider: Provider): { text: string; 
 }
 
 .provider-logo-perplexity {
-  color: #27b8c8;
-  background: rgba(39, 184, 200, 0.12);
+  color: var(--color-cyan);
 }
 
 .provider-logo-exa {
-  color: #3b73ff;
-  background: rgba(59, 115, 255, 0.12);
+  color: var(--color-info);
 }
 
 .provider-logo-tavily {
-  color: #5f95f9;
-  background: rgba(95, 149, 249, 0.12);
+  color: var(--color-purple);
 }
 
 .provider-logo-firecrawl {
-  color: #ef5f43;
-  background: rgba(239, 95, 67, 0.14);
+  color: var(--color-rose);
 }
 
 .provider-logo-bing {
-  color: #2ebfcf;
-  background: rgba(46, 191, 207, 0.14);
+  color: var(--color-cyan);
 }
 
 .search-provider-actions {
@@ -507,96 +701,96 @@ function getSearchStatusMeta(name: string, provider: Provider): { text: string; 
   align-items: center;
   justify-content: flex-end;
   gap: 8px;
+  flex-shrink: 0;
+  flex-wrap: wrap;
 }
 
 .search-status {
-  height: 24px;
+  height: 26px;
   display: inline-flex;
   align-items: center;
+  gap: 6px;
   padding: 0 10px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 500;
+  white-space: nowrap;
+  border: 1px solid transparent;
+}
+
+.status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  flex-shrink: 0;
 }
 
 .search-status.connected {
   color: var(--color-success);
   background: var(--color-success-bg);
+  border-color: var(--color-success-border);
 }
 
 .search-status.testing {
   color: var(--color-warning);
   background: var(--color-warning-bg);
+  border-color: var(--color-warning-border);
 }
 
 .search-status.failed {
   color: var(--color-error);
   background: var(--color-error-bg);
-}
-
-.search-status.idle,
-.search-status.pending {
-  color: var(--text-sub);
-  background: var(--bg-hover);
-}
-
-.search-action-btn {
-  width: 30px;
-  height: 30px;
-  border-radius: var(--radius-sm);
-  border: 1px solid transparent;
-  background: transparent;
-  color: var(--text-sub);
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transition: all var(--transition-fast);
-}
-
-.search-action-btn svg {
-  width: 17px;
-  height: 17px;
-}
-
-.search-action-btn:hover {
-  background: var(--bg-elevated);
-  border-color: var(--border-color);
-  color: var(--text-main);
-}
-
-.search-action-btn.danger:hover {
-  color: var(--color-error);
   border-color: var(--color-error-border);
-  background: var(--color-error-bg);
+}
+
+.search-status.configured {
+  color: var(--text-sub);
+  background: var(--bg-card);
+  border-color: var(--border-color);
+}
+
+.search-status.unconfigured {
+  color: var(--color-warning);
+  background: var(--color-warning-bg);
+  border-color: var(--color-warning-border);
+}
+
+/* ========== 模型服务商表格 ========== */
+.provider-table-shell {
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  background: var(--bg-card);
+  overflow: hidden;
+}
+
+.provider-table-scroll {
+  overflow-x: auto;
+  width: 100%;
 }
 
 .provider-table {
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-md);
-  overflow: hidden;
-  background: var(--bg-card);
+  min-width: 640px;
 }
 
 .table-header {
   display: grid;
-  grid-template-columns: 96px minmax(130px, 0.85fr) minmax(170px, 1fr) minmax(240px, 1.75fr) 108px;
+  grid-template-columns: 88px minmax(120px, 0.95fr) minmax(136px, 1.2fr) minmax(124px, 0.95fr) 124px;
   gap: 12px;
-  padding: 14px 16px;
+  padding: 12px 16px;
   background: var(--bg-elevated);
   border-bottom: 1px solid var(--border-color);
   font-size: var(--caption-size);
   font-weight: 600;
   color: var(--text-sub);
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
+  letter-spacing: 0.04em;
 }
 
 .table-row {
   display: grid;
-  grid-template-columns: 96px minmax(130px, 0.85fr) minmax(170px, 1fr) minmax(240px, 1.75fr) 108px;
+  grid-template-columns: 88px minmax(120px, 0.95fr) minmax(136px, 1.2fr) minmax(124px, 0.95fr) 124px;
   gap: 12px;
-  padding: 16px;
+  padding: 14px 16px;
   border-bottom: 1px solid var(--border-color);
   align-items: center;
   transition: background-color var(--transition-fast);
@@ -605,7 +799,6 @@ function getSearchStatusMeta(name: string, provider: Provider): { text: string; 
 .table-header > div,
 .table-row > div {
   min-width: 0;
-  white-space: nowrap;
 }
 
 .table-row:last-child {
@@ -613,24 +806,99 @@ function getSearchStatusMeta(name: string, provider: Provider): { text: string; 
 }
 
 .table-row:hover {
-  background: var(--bg-elevated);
+  background: var(--bg-hover);
 }
 
 .table-row.active {
-  background: var(--primary-light);
-  box-shadow: inset 0 0 0 1px rgba(255, 36, 66, 0.28);
+  background: var(--primary-fade);
+}
+
+.mobile-field-label {
+  display: none;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  margin-bottom: 3px;
+}
+
+.name-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.table-provider-name {
+  display: block;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-main);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.protocol-tag {
+  display: inline-block;
+  width: fit-content;
+  max-width: 100%;
+  font-size: 11px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.model-name {
+  display: inline-block;
+  max-width: 100%;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text-sub);
+  background: var(--bg-input);
+  padding: 4px 8px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--border-color);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: middle;
+}
+
+.apikey-masked {
+  display: block;
+  font-size: 12px;
+  font-family: var(--font-mono);
+  color: var(--text-sub);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.apikey-masked.empty {
+  font-family: var(--font-family);
+  font-weight: 500;
+  color: var(--color-warning);
+}
+
+.col-actions {
+  display: flex;
+  gap: 6px;
+  justify-content: flex-end;
+  align-items: center;
 }
 
 .btn-activate {
-  padding: 6px 12px;
-  border-radius: var(--radius-xs);
-  font-size: var(--caption-size);
-  font-weight: 500;
+  min-height: 32px;
+  padding: 5px 12px;
+  border-radius: var(--radius-sm);
+  font-size: 12px;
+  font-weight: 600;
   border: 1px solid var(--border-color);
   background: var(--bg-elevated);
   color: var(--text-sub);
   cursor: pointer;
-  transition: all var(--transition-fast);
+  transition: border-color var(--transition-fast), color var(--transition-fast), background-color var(--transition-fast);
   white-space: nowrap;
 }
 
@@ -647,50 +915,9 @@ function getSearchStatusMeta(name: string, provider: Provider): { text: string; 
   cursor: default;
 }
 
-.table-provider-name {
-  display: block;
-  font-weight: 600;
-  color: var(--text-main);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.model-name {
-  display: inline-block;
-  max-width: 100%;
-  font-family: 'Monaco', 'Menlo', monospace;
-  font-size: var(--caption-size);
-  color: var(--text-sub);
-  background: var(--bg-input);
-  padding: 4px 8px;
-  border-radius: var(--radius-xs);
-  border: 1px solid var(--border-color);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  vertical-align: middle;
-}
-
-.apikey-masked {
-  display: block;
-  font-size: var(--caption-size);
-  font-family: 'Monaco', 'Menlo', monospace;
-  color: var(--text-secondary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  word-break: normal;
-}
-
-.apikey-masked.empty {
-  color: #f59e0b;
-}
-
-.col-actions {
-  display: flex;
-  gap: 8px;
-  justify-content: flex-end;
+.btn-activate:disabled:not(.active) {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 .btn-icon {
@@ -701,61 +928,126 @@ function getSearchStatusMeta(name: string, provider: Provider): { text: string; 
   background: var(--bg-elevated);
   color: var(--text-sub);
   cursor: pointer;
-  display: flex;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
-  transition: all var(--transition-fast);
+  flex-shrink: 0;
+  transition: border-color var(--transition-fast), color var(--transition-fast), background-color var(--transition-fast);
 }
 
-.btn-icon:hover {
-  border-color: var(--primary);
-  color: var(--primary);
-  background: var(--primary-fade);
+.btn-icon:hover:not(:disabled) {
+  border-color: var(--border-hover);
+  color: var(--text-main);
+  background: var(--bg-card);
 }
 
-.btn-icon.danger:hover {
-  border-color: var(--color-error);
+.btn-icon.danger:hover:not(:disabled) {
+  border-color: var(--color-error-border);
   color: var(--color-error);
   background: var(--color-error-bg);
 }
 
-.status-badge.warning {
-  background: var(--color-warning-bg);
-  color: var(--color-warning);
+.btn-icon:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.row-spinner {
+  width: 14px;
+  height: 14px;
+  border: 2px solid var(--border-hover);
+  border-top-color: var(--primary);
+  border-radius: 50%;
+  animation: table-spin 0.8s linear infinite;
+}
+
+@keyframes table-spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .empty-providers-placeholder {
-  padding: 36px 16px;
+  padding: 36px 20px;
   text-align: center;
   color: var(--text-sub);
   font-size: 13px;
-  border-top: 1px dashed var(--border-color);
 }
 
+.empty-hint {
+  margin: 0;
+  line-height: 1.6;
+}
+
+/* ========== 移动端卡片式布局（保留模型与 API Key，零信息丢失） ========== */
 @media (max-width: 768px) {
   .search-provider-row {
-    align-items: flex-start;
-    gap: 10px;
     flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
   }
 
   .search-provider-actions {
     width: 100%;
-    justify-content: space-between;
+    justify-content: flex-start;
   }
 
-  .search-provider-name {
-    font-size: 16px;
+  .provider-table-scroll {
+    overflow-x: visible;
   }
 
-  .table-header,
-  .table-row {
-    grid-template-columns: 70px 1fr 100px;
+  .provider-table {
+    min-width: 0;
   }
 
-  .col-model,
-  .col-apikey {
+  .table-header {
     display: none;
+  }
+
+  .table-row {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    grid-template-areas:
+      'name status'
+      'model model'
+      'apikey apikey'
+      'actions actions';
+    gap: 10px 12px;
+    padding: 16px;
+  }
+
+  .col-name {
+    grid-area: name;
+  }
+
+  .col-status {
+    grid-area: status;
+    justify-self: end;
+  }
+
+  .col-model {
+    grid-area: model;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .col-apikey {
+    grid-area: apikey;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .col-actions {
+    grid-area: actions;
+    justify-content: flex-end;
+    padding-top: 8px;
+    border-top: 1px dashed var(--border-color);
+  }
+
+  .mobile-field-label {
+    display: block;
   }
 }
 </style>
