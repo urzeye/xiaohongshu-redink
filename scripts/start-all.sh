@@ -28,8 +28,8 @@ echo "║     🚀 RedInk (xiaohongshu-redink) 一键启动   ║"
 echo "╚═══════════════════════════════════════════════╝"
 echo -e "${NC}"
 
-# 创建数据目录
-mkdir -p "$DATA_DIR"
+# 创建数据与日志目录（确保所有日志重定向前目录已存在）
+mkdir -p "$DATA_DIR" "$PROJECT_DIR/logs"
 
 # 清理函数
 cleanup() {
@@ -171,9 +171,9 @@ start_backend() {
     mkdir -p "$PROJECT_DIR/logs"
 
     if [ "$USE_UV" = true ]; then
-        uv run python backend/app.py > "$PROJECT_DIR/logs/backend.log" 2>&1 &
+        uv run python -m backend.app > "$PROJECT_DIR/logs/backend.log" 2>&1 &
     else
-        python3 backend/app.py > "$PROJECT_DIR/logs/backend.log" 2>&1 &
+        python3 -m backend.app > "$PROJECT_DIR/logs/backend.log" 2>&1 &
     fi
     BACKEND_PID=$!
     echo "$BACKEND_PID" >> "$PID_FILE"

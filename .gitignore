@@ -93,6 +93,7 @@ tools/xiaohongshu-mcp/config.json
 # Data directory (contains login sessions)
 cookies.json
 data/*.db
+data/*.db-*
 data/history/
 data/.env*
 !data/.env.example.template
@@ -115,6 +116,9 @@ data/xiaohongshu/*
 .impeccable/live/sessions/
 .impeccable/live/inject-journal.json
 .impeccable/live/roots.json
+
+# Playwright MCP debug artifacts
+.playwright-mcp/
 
 
 

@@ -41,26 +41,27 @@ COPY pyproject.toml uv.lock* ./
 # 安装 Python 依赖
 RUN uv sync --no-dev
 
-# 复制后端代码
+# 复制后端代码与数据库迁移配置
 COPY backend/ ./backend/
+COPY alembic.ini ./
 
-# 复制空白配置文件模板
-COPY text_providers.yaml.example ./text_providers.yaml
-COPY image_providers.yaml.example ./image_providers.yaml
+# 复制空白配置文件模板（运行时自动读取或由挂载配置覆盖）
+COPY text_providers.yaml.example image_providers.yaml.example search_providers.yaml.example ./
 
-# 复制默认模板等数据文件
-COPY data/ ./data/
+# 仅复制内置默认模板，避免打包本地敏感运行数据
+COPY data/template.json ./data/template.json
 
 # 从构建阶段复制前端产物
 COPY --from=frontend-builder /app/frontend/dist ./frontend/dist
 
-# 创建数据目录
-RUN mkdir -p output history
+# 创建运行数据目录
+RUN mkdir -p data output history logs
 
 # 设置环境变量
-ENV FLASK_DEBUG=False
-ENV FLASK_HOST=0.0.0.0
-ENV FLASK_PORT=12398
+ENV APP_ENV=production
+ENV REDINK_DEBUG=false
+ENV REDINK_HOST=0.0.0.0
+ENV REDINK_PORT=12398
 
 # 暴露端口
 EXPOSE 12398

@@ -4,8 +4,17 @@ services:
     container_name: xiaohongshu-redink
     ports:
       - "12398:12398"
+    environment:
+      - APP_ENV=production
+      - REDINK_DEBUG=false
+      - REDINK_HOST=0.0.0.0
+      - REDINK_PORT=12398
+      # 可选：启用 API 访问令牌认证与日志级别覆盖
+      # - REDINK_AUTH_TOKEN=your-secret-token
+      # - REDINK_LOG_LEVEL=INFO
     volumes:
-      # 持久化数据目录
+      # 持久化数据目录（数据库、小红书登录态、历史与生成图片）
+      - ./data:/app/data
       - ./history:/app/history
       - ./output:/app/output
       # 可选：挂载自定义配置文件

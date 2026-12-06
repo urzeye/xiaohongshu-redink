@@ -59,7 +59,7 @@ echo.
 start "" cmd /c "timeout /t 2 /nobreak >nul & start http://127.0.0.1:12398"
 
 :: 启动后端服务（托管前端 SPA 与 API）
-%PYTHON_CMD% backend/app.py
+%PYTHON_CMD% -m backend.app
 
 if %errorlevel% neq 0 (
     echo.

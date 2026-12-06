@@ -58,4 +58,4 @@ echo ""
     fi
 ) &
 
-exec $PYTHON_CMD backend/app.py
+exec $PYTHON_CMD -m backend.app

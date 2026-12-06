@@ -95,9 +95,9 @@ echo.
 
 :: 启动后端 (新窗口，蓝色背景)
 if %USE_UV% equ 1 (
-    start "RedInk-后端-12398" cmd /k "color 1F && title RedInk 后端服务 [12398] && uv run python backend/app.py"
+    start "RedInk-后端-12398" cmd /k "color 1F && title RedInk 后端服务 [12398] && uv run python -m backend.app"
 ) else (
-    start "RedInk-后端-12398" cmd /k "color 1F && title RedInk 后端服务 [12398] && python backend/app.py"
+    start "RedInk-后端-12398" cmd /k "color 1F && title RedInk 后端服务 [12398] && python -m backend.app"
 )
 
 :: 等待后端启动
