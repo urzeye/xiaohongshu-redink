@@ -70,8 +70,7 @@ class ImageGeneratorFactory:
                 f"支持的服务商类型: {available}\n"
                 "解决方案：\n"
                 "1. 检查系统设置中的图片服务商 active_provider 配置\n"
-                "2. 确认 provider.type 字段是否正确\n"
-                "3. 或使用环境变量 IMAGE_PROVIDER 指定服务商"
+                "2. 确认 provider.type 字段是否正确"
             )
 
         generator_class = cls._load_generator_class(provider)

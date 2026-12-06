@@ -63,7 +63,13 @@ retry_on_429 = retry_on_transient_error
 class TextChatClient:
     """Text API 客户端封装类"""
 
-    def __init__(self, api_key: str = None, base_url: str = None, endpoint_type: str = None):
+    def __init__(
+        self,
+        api_key: str = None,
+        base_url: str = None,
+        endpoint_type: str = None,
+        supports_images: bool = True,
+    ):
         self.api_key = api_key
         if not self.api_key:
             raise ValueError(
@@ -73,6 +79,7 @@ class TextChatClient:
 
         self.base_url = (base_url or "https://api.openai.com").rstrip('/')
         self.chat_endpoint = resolve_api_url(self.base_url, endpoint_type, default_endpoint='/v1/chat/completions')
+        self.supports_images = bool(supports_images)
 
     def _encode_image_to_base64(self, image_data: bytes) -> str:
         """将图片数据编码为 base64"""
@@ -96,11 +103,13 @@ class TextChatClient:
         if not images:
             return text
 
-        # 检查API是否支持图片（DeepSeek API不支持image_url）
-        # 如果base_url包含deepseek.com，则不发送图片，而是在文本中说明
-        if "deepseek.com" in self.base_url:
-            # DeepSeek API不支持图片，将图片信息添加到文本提示中
-            image_info = f"\n\n注意：用户上传了 {len(images)} 张参考图片，但由于当前API限制，无法直接发送图片数据。请根据以下描述生成内容：用户提供了视觉参考材料，请生成与视觉内容相关的文本。"
+        # 尊重服务商配置中的 supports_images=false（同时兼容 DeepSeek 官方域名不支持 image_url）
+        if not self.supports_images or "deepseek.com" in self.base_url:
+            image_info = (
+                f"\n\n注意：用户上传了 {len(images)} 张参考图片，"
+                "但当前文本服务商未启用图片输入（supports_images=false）或 API 限制，无法直接发送图片数据。"
+                "请结合上下文文本描述生成内容。"
+            )
             return text + image_info
 
         content = [{"type": "text", "text": text}]
@@ -303,10 +312,17 @@ def get_text_chat_client(provider_config: dict):
     base_url = provider_config.get('base_url')
     endpoint_type = provider_config.get('endpoint_type')
 
+    supports_images = provider_config.get('supports_images', True)
+
     # Google Gemini 使用原生 SDK
     if provider_type == 'google_gemini':
         from .genai_client import GenAIClient
         return GenAIClient(api_key=api_key, base_url=base_url)
 
     # 所有其他类型都使用 OpenAI 兼容客户端
-    return TextChatClient(api_key=api_key, base_url=base_url, endpoint_type=endpoint_type)
+    return TextChatClient(
+        api_key=api_key,
+        base_url=base_url,
+        endpoint_type=endpoint_type,
+        supports_images=supports_images,
+    )

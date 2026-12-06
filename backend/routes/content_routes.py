@@ -13,7 +13,12 @@ from backend.interfaces.http import json_response
 from .utils import log_request, log_error
 
 logger = logging.getLogger(__name__)
-content_application_service = get_content_application_service()
+content_application_service = None
+
+
+def _get_content_service():
+    """延迟获取内容应用服务，避免模块导入期固化并支持配置热重载。"""
+    return content_application_service or get_content_application_service()
 
 
 def create_content_blueprint():
@@ -69,7 +74,7 @@ def create_content_blueprint():
 
             # 调用内容生成服务
             logger.info(f"🔄 开始生成内容，主题: {topic[:50]}...")
-            result = content_application_service.generate_content(
+            result = _get_content_service().generate_content(
                 topic=topic,
                 outline=outline,
                 record_id=record_id,

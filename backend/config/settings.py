@@ -3,7 +3,7 @@ import os
 import re
 from copy import deepcopy
 from pathlib import Path
-from typing import Dict, Any, Optional
+from typing import Any, Dict, Optional
 from urllib.parse import quote
 
 import requests
@@ -11,6 +11,7 @@ import yaml
 from dotenv import load_dotenv
 
 from backend.domain.ports import ConfigStorePort
+from backend.utils.file_utils import atomic_write_yaml
 
 logger = logging.getLogger(__name__)
 
@@ -92,46 +93,40 @@ def _contains_unresolved_env_var(value: Any) -> bool:
     return isinstance(value, str) and bool(re.search(r"\$\{[^}]+\}", value))
 
 
-def _load_dotenv_file():
-    """加载 .env（优先数据目录，其次项目根目录，其次当前工作目录）"""
-    data_dir_env = os.getenv("REDINK_DATA_DIR")
+def resolve_env_file_path() -> Path:
+    """解析当前优先使用的 .env 文件路径（优先数据目录，其次项目根目录）。"""
+    data_dir_env = (os.getenv("REDINK_DATA_DIR") or "").strip()
+    project_root = _get_project_root()
     if data_dir_env:
-        data_dir = Path(data_dir_env)
-        data_env_path = data_dir / ".env"
-        if data_env_path.exists():
-            load_dotenv(data_env_path, override=True)
-            logger.info(f"已从数据目录加载 .env 文件: {data_env_path}")
-            return
-        # 保证数据目录下有 .env.example 模版供用户直接参考修改
-        example_in_data = data_dir / ".env.example"
-        root_example = _get_project_root() / ".env.example"
-        if not example_in_data.exists() and root_example.exists():
-            try:
-                import shutil
-                shutil.copyfile(root_example, example_in_data)
-                logger.info(f"已自动生成数据目录配置示例模版: {example_in_data}")
-            except Exception as ex:
-                logger.warning(f"复制 .env.example 到数据目录失败: {ex}")
+        data_env_path = Path(data_dir_env) / ".env"
+        if data_env_path.is_file():
+            return data_env_path
+        root_env_path = project_root / ".env"
+        if root_env_path.is_file():
+            return root_env_path
+        return data_env_path
+    return project_root / ".env"
 
-        # 若数据目录下无 .env，自动初始化生成一个真实可用的 .env 文件
-        src_example = example_in_data if example_in_data.exists() else root_example
-        if src_example.exists():
-            try:
-                import shutil
-                shutil.copyfile(src_example, data_env_path)
-                logger.info(f"已自动根据模版初始化数据目录 .env: {data_env_path}")
-                load_dotenv(data_env_path, override=True)
-                return
-            except Exception as ex:
-                logger.warning(f"初始化数据目录 .env 失败: {ex}")
+
+def _load_dotenv_file() -> Optional[Path]:
+    """统一单入口加载 .env（override=False，绝不覆盖外部已注入的环境变量，也不自动复制 .env.example）。"""
+    data_dir_env = (os.getenv("REDINK_DATA_DIR") or "").strip()
+    if data_dir_env:
+        data_env_path = Path(data_dir_env) / ".env"
+        if data_env_path.is_file():
+            load_dotenv(data_env_path, override=False)
+            logger.info(f"已从数据目录加载 .env 文件: {data_env_path}")
+            return data_env_path
 
     env_path = _get_project_root() / ".env"
-    if env_path.exists():
-        load_dotenv(env_path, override=True)
+    if env_path.is_file():
+        load_dotenv(env_path, override=False)
         logger.info(f"已加载 .env 文件: {env_path}")
-    else:
-        load_dotenv(override=True)
-        logger.debug(f"项目根目录未找到 .env: {env_path}，已尝试从工作目录加载")
+        return env_path
+
+    load_dotenv(override=False)
+    logger.debug(f"未找到 .env 文件: {env_path}，已尝试从工作目录加载（override=False）")
+    return None
 
 
 class BaseConfigStore(ConfigStorePort):
@@ -146,6 +141,9 @@ class BaseConfigStore(ConfigStorePort):
     def describe(self) -> str:
         return self.__class__.__name__
 
+    def describe_file(self, config_name: str) -> Dict[str, Any]:
+        return {"path": config_name, "exists": False, "source": "default"}
+
 
 class YamlConfigStore(BaseConfigStore):
     """YAML 文件配置存储（默认模式）。"""
@@ -159,9 +157,18 @@ class YamlConfigStore(BaseConfigStore):
     def __init__(self, project_root: Path):
         self.project_root = project_root
 
-    def _config_path(self, config_name: str) -> Path:
+    def _write_config_path(self, config_name: str) -> Path:
+        """解析配置写盘路径：配置了 REDINK_DATA_DIR 时一律落盘至 data_dir。"""
         filename = self._FILE_MAPPING.get(config_name, f"{config_name}.yaml")
-        data_dir_env = os.getenv("REDINK_DATA_DIR")
+        data_dir_env = (os.getenv("REDINK_DATA_DIR") or "").strip()
+        if data_dir_env:
+            return Path(data_dir_env) / filename
+        return self.project_root / filename
+
+    def _read_config_path(self, config_name: str) -> Path:
+        """解析配置读取路径：优先 REDINK_DATA_DIR，其次项目根目录。"""
+        filename = self._FILE_MAPPING.get(config_name, f"{config_name}.yaml")
+        data_dir_env = (os.getenv("REDINK_DATA_DIR") or "").strip()
         if data_dir_env:
             user_path = Path(data_dir_env) / filename
             if user_path.exists():
@@ -175,30 +182,81 @@ class YamlConfigStore(BaseConfigStore):
             return Path(data_dir_env) / filename
         return project_path
 
-    def load(self, config_name: str, default: Dict[str, Any]) -> Dict[str, Any]:
-        path = self._config_path(config_name)
-        if not path.exists():
-            filename = self._FILE_MAPPING.get(config_name, f"{config_name}.yaml")
-            example_candidates = [
-                path.with_name(f"{path.name}.example"),
-                self.project_root / f"{filename}.example",
-            ]
-            for example_path in example_candidates:
-                if example_path.exists():
-                    try:
-                        with open(example_path, "r", encoding="utf-8") as f:
-                            example_data = yaml.safe_load(f) or {}
-                        if isinstance(example_data, dict) and example_data:
-                            logger.info(f"配置文件未找到，已自动从示例模版加载初始结构: {example_path}")
-                            return example_data
-                    except Exception as ex:
-                        logger.warning(f"读取示例配置文件失败: {example_path}, err={ex}")
+    def _config_path(self, config_name: str) -> Path:
+        """向后兼容别名，返回读取路径。"""
+        return self._read_config_path(config_name)
 
-            logger.debug(f"配置文件不存在，使用默认配置并持久化初始化文件: {path}")
+    @staticmethod
+    def _has_configured_provider_key(data: Dict[str, Any]) -> bool:
+        """检查示例模板中是否存在非空的真实/环境变量占位 API Key。"""
+        providers = data.get("providers")
+        if not isinstance(providers, dict):
+            return False
+        for item in providers.values():
+            if isinstance(item, dict):
+                key = str(item.get("api_key") or "").strip()
+                if key:
+                    return True
+        return False
+
+    def _find_usable_example(self, config_name: str) -> tuple[Optional[Path], Optional[Dict[str, Any]]]:
+        """查找可用示例模板（若为内置服务商模板且不含任何有效 Key，则不屏蔽内置开箱预设）。"""
+        filename = self._FILE_MAPPING.get(config_name, f"{config_name}.yaml")
+        write_path = self._write_config_path(config_name)
+        example_candidates = [
+            write_path.with_name(f"{write_path.name}.example"),
+            self.project_root / f"{filename}.example",
+        ]
+        seen: set[Path] = set()
+        for example_path in example_candidates:
+            resolved = example_path.resolve()
+            if resolved in seen or not example_path.exists():
+                continue
+            seen.add(resolved)
             try:
-                self.save(config_name, default)
+                with open(example_path, "r", encoding="utf-8") as f:
+                    example_data = yaml.safe_load(f) or {}
+                if not isinstance(example_data, dict) or not example_data:
+                    continue
+                # 对内置服务商配置，若示例文件无任何有效 Key，则优先使用内置完整预设列表
+                if config_name in self._FILE_MAPPING and not self._has_configured_provider_key(example_data):
+                    continue
+                return example_path, example_data
             except Exception as ex:
-                logger.debug(f"持久化初始配置失败: {ex}")
+                logger.warning(f"读取示例配置文件失败: {example_path}, err={ex}")
+        return None, None
+
+    def describe_file(self, config_name: str) -> Dict[str, Any]:
+        """返回指定配置文件路径、是否存在及当前来源元数据。"""
+        read_path = self._read_config_path(config_name)
+        if read_path.exists():
+            return {
+                "path": str(read_path),
+                "exists": True,
+                "source": "local",
+            }
+        example_path, _ = self._find_usable_example(config_name)
+        if example_path is not None:
+            return {
+                "path": str(example_path),
+                "exists": False,
+                "source": "example",
+            }
+        return {
+            "path": str(self._write_config_path(config_name)),
+            "exists": False,
+            "source": "default",
+        }
+
+    def load(self, config_name: str, default: Dict[str, Any]) -> Dict[str, Any]:
+        path = self._read_config_path(config_name)
+        if not path.exists():
+            example_path, example_data = self._find_usable_example(config_name)
+            if example_path is not None and example_data is not None:
+                logger.info(f"配置文件未找到，已从示例模版加载初始结构: {example_path}")
+                return example_data
+
+            logger.debug(f"配置文件不存在，使用内置默认预设: {path}")
             return deepcopy(default)
 
         try:
@@ -206,7 +264,7 @@ class YamlConfigStore(BaseConfigStore):
                 data = yaml.safe_load(f) or {}
         except yaml.YAMLError as e:
             logger.error(f"配置文件 YAML 格式错误: {path}, error={e}")
-            raise ValueError(f"配置文件格式错误: {path.name}\nYAML 解析错误: {e}")
+            raise ValueError(f"配置文件格式错误: {path.name}\nYAML 解析错误: {e}") from e
 
         if not isinstance(data, dict):
             logger.warning(f"配置文件内容不是对象，回退默认值: {path}")
@@ -215,10 +273,8 @@ class YamlConfigStore(BaseConfigStore):
         return data
 
     def save(self, config_name: str, config: Dict[str, Any]) -> None:
-        path = self._config_path(config_name)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with open(path, "w", encoding="utf-8") as f:
-            yaml.dump(config, f, allow_unicode=True, default_flow_style=False, sort_keys=False)
+        path = self._write_config_path(config_name)
+        atomic_write_yaml(path, config)
 
 
 class SupabaseConfigStore(BaseConfigStore):
@@ -229,8 +285,19 @@ class SupabaseConfigStore(BaseConfigStore):
             or DEFAULT_CONFIG_SUPABASE_TABLE
 
     def _get_credentials(self) -> tuple[str, str]:
-        from backend.utils.supabase_client import SUPABASE_KEY, SUPABASE_URL
-        return (SUPABASE_URL or "").rstrip("/"), (SUPABASE_KEY or "").strip()
+        from backend.utils import supabase_client
+        url = (os.getenv("SUPABASE_URL") or getattr(supabase_client, "SUPABASE_URL", "") or "").strip().rstrip("/")
+        key = (os.getenv("SUPABASE_KEY") or getattr(supabase_client, "SUPABASE_KEY", "") or "").strip()
+        return url, key
+
+    def describe_file(self, config_name: str) -> Dict[str, Any]:
+        supabase_url, supabase_key = self._get_credentials()
+        configured = bool(supabase_url and supabase_key)
+        return {
+            "path": f"supabase://{self.table_name}/{config_name}",
+            "exists": configured,
+            "source": "local" if configured else "default",
+        }
 
     def _assert_credentials(self) -> tuple[str, str]:
         supabase_url, supabase_key = self._get_credentials()
@@ -353,6 +420,79 @@ class Config:
         cls._store_mode = mode
         logger.info(f"配置存储模式: {mode} ({cls._store.describe()})")
         return cls._store
+
+    @classmethod
+    def load_raw_document(
+        cls,
+        config_name: str,
+        default: Dict[str, Any],
+    ) -> Dict[str, Any]:
+        """直接从存储读取原始配置文档（不展开 ${ENV_VAR} 占位符），专供写回与合并操作使用。"""
+        store = cls._get_store()
+        raw_config = store.load(config_name, deepcopy(default))
+        if not isinstance(raw_config, dict):
+            logger.warning(f"原始配置文档格式异常，回退默认: {config_name}")
+            return deepcopy(default)
+        return deepcopy(raw_config)
+
+    @classmethod
+    def load_raw_text_providers_config(cls) -> Dict[str, Any]:
+        """读取未展开环境变量的原始文本服务商配置。"""
+        config = cls.load_raw_document("text_providers", cls._default_text_providers_config())
+        if not isinstance(config.get("providers"), dict) or not config.get("providers"):
+            defaults = cls._default_text_providers_config()
+            config["providers"] = defaults["providers"]
+            if not config.get("active_provider"):
+                config["active_provider"] = defaults["active_provider"]
+        config["active_provider"] = str(config.get("active_provider") or "").strip()
+        return config
+
+    @classmethod
+    def load_raw_image_providers_config(cls) -> Dict[str, Any]:
+        """读取未展开环境变量的原始图片服务商配置。"""
+        config = cls.load_raw_document("image_providers", cls._default_image_providers_config())
+        if not isinstance(config.get("providers"), dict) or not config.get("providers"):
+            defaults = cls._default_image_providers_config()
+            config["providers"] = defaults["providers"]
+            if not config.get("active_provider"):
+                config["active_provider"] = defaults["active_provider"]
+        config["active_provider"] = str(config.get("active_provider") or "").strip()
+        return config
+
+    @classmethod
+    def load_raw_search_providers_config(cls) -> Dict[str, Any]:
+        """读取未展开环境变量的原始搜索服务商配置。"""
+        config = cls.load_raw_document("search_providers", cls._default_search_providers_config())
+        return cls._normalize_search_providers_config(config if isinstance(config, dict) else {})
+
+    @classmethod
+    def get_config_meta(cls) -> Dict[str, Any]:
+        """返回只读本地配置与运行环境元数据，供前端设置页展示。"""
+        from backend.middleware import is_auth_enabled
+
+        storage_mode = cls.get_config_storage_mode()
+        store = cls._get_store()
+        project_root = _get_project_root()
+        data_dir_env = (os.getenv("REDINK_DATA_DIR") or "").strip()
+        data_dir = Path(data_dir_env) if data_dir_env else (project_root / "data")
+        debug_raw = (os.getenv("REDINK_DEBUG") or "").strip().lower()
+        debug_enabled = True if not debug_raw else debug_raw in {"1", "true", "yes", "on"}
+
+        return {
+            "storage_mode": storage_mode,
+            "data_dir": str(data_dir),
+            "env_file": str(resolve_env_file_path()),
+            "files": {
+                "text": store.describe_file("text_providers"),
+                "image": store.describe_file("image_providers"),
+                "search": store.describe_file("search_providers"),
+            },
+            "env_overrides": {
+                "auth_enabled": is_auth_enabled(),
+                "debug": debug_enabled,
+                "redink_data_dir_set": bool(data_dir_env),
+            },
+        }
 
     @classmethod
     def _load_config_document(
@@ -847,12 +987,19 @@ class Config:
             raise ValueError(f"未找到{config_type}生成服务商配置: {provider_name}，可用: {available}")
 
         provider_config = providers[provider_name].copy()
+        provider_type = str(provider_config.get("type") or provider_name).strip().lower()
 
-        api_key = provider_config.get("api_key")
+        api_key = (provider_config.get("api_key") or "").strip()
+        # 兼容 DASHSCOPE_API_KEY 环境变量兜底（YAML 未配置时生效）
+        if (not api_key or _contains_unresolved_env_var(api_key)) and provider_type in {"dashscope", "dashscope_edit"}:
+            fallback_dashscope_key = (os.getenv("DASHSCOPE_API_KEY") or "").strip()
+            if fallback_dashscope_key:
+                api_key = fallback_dashscope_key
+                provider_config["api_key"] = api_key
+
         if not api_key or _contains_unresolved_env_var(api_key):
             raise ValueError(f"服务商 {provider_name} 未配置 API Key")
 
-        provider_type = provider_config.get("type", provider_name)
         base_url = provider_config.get("base_url")
         if provider_type in ["openai", "openai_compatible", "image_api"] and (
             not base_url or _contains_unresolved_env_var(base_url)

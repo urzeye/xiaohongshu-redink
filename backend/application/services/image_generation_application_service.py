@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from typing import Any
 
 from backend.infrastructure.services.image import ImageService, get_image_service
@@ -13,8 +13,15 @@ _image_generation_application_service: ImageGenerationApplicationService | None 
 class ImageGenerationApplicationService:
     """封装图片生成领域的应用层编排。"""
 
-    def __init__(self, image_service: ImageService) -> None:
-        self._image_service = image_service
+    def __init__(self, image_service: ImageService | None = None) -> None:
+        self._custom_image_service = image_service
+
+    @property
+    def _image_service(self) -> ImageService:
+        """动态解析底层图片服务实例，确保配置重载后立即生效。"""
+        if self._custom_image_service is not None:
+            return self._custom_image_service
+        return get_image_service()
 
     def generate_images(
         self,
@@ -25,20 +32,24 @@ class ImageGenerationApplicationService:
         user_topic: str = "",
         user_prompt: str = "",
         system_prompt: str = "",
+        cancel_check: Callable[[], bool] | None = None,
     ) -> Generator[dict[str, Any], None, None]:
         """发起图片生成任务并返回事件流。"""
         normalized_task_id = (task_id or "").strip()
         # 重要：空字符串必须转回 None，底层服务才会自动生成 task_id。
         resolved_task_id = normalized_task_id or None
-        return self._image_service.generate_images(
-            pages=pages,
-            task_id=resolved_task_id,
-            full_outline=full_outline,
-            user_images=user_images,
-            user_topic=user_topic,
-            custom_prompt=user_prompt,
-            system_prompt=system_prompt,
-        )
+        kwargs: dict[str, Any] = {
+            "pages": pages,
+            "task_id": resolved_task_id,
+            "full_outline": full_outline,
+            "user_images": user_images,
+            "user_topic": user_topic,
+            "custom_prompt": user_prompt,
+            "system_prompt": system_prompt,
+        }
+        if cancel_check is not None:
+            kwargs["cancel_check"] = cancel_check
+        return self._image_service.generate_images(**kwargs)
 
     def retry_single_image(
         self,
@@ -109,8 +120,8 @@ class ImageGenerationApplicationService:
 
 
 def get_image_generation_application_service() -> ImageGenerationApplicationService:
-    """获取图片生成应用层服务（单例）。"""
+    """获取图片生成应用层服务（单例，内部动态解析 ImageService）。"""
     global _image_generation_application_service
     if _image_generation_application_service is None:
-        _image_generation_application_service = ImageGenerationApplicationService(get_image_service())
+        _image_generation_application_service = ImageGenerationApplicationService()
     return _image_generation_application_service

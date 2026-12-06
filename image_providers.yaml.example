@@ -9,7 +9,7 @@ active_provider: default
 providers:
   default:
     type: image_api
-    api_key: "your-image-api-key"
+    api_key: ""
     base_url: https://api.openai.com
     model: gpt-image-1
     endpoint_type: /v1/images/generations

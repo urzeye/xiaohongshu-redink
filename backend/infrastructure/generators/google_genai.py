@@ -369,7 +369,11 @@ class GoogleGenAIGenerator(ImageGeneratorBase):
         """使用 Imagen API (:predict 端点) 生成图片"""
         logger.info(f"使用 Imagen API: model={model}")
 
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:predict"
+        raw_base = (self.config.get("base_url") or "https://generativelanguage.googleapis.com").strip().rstrip("/")
+        if raw_base.endswith("/v1beta"):
+            url = f"{raw_base}/models/{model}:predict"
+        else:
+            url = f"{raw_base}/v1beta/models/{model}:predict"
         params = {"key": self.api_key}
 
         data = {

@@ -180,13 +180,19 @@ class ImageApiGenerator(ImageGeneratorBase):
             'qwen-image-max'  # 根据错误信息，这个模型也需要图片
         ]
 
-        # SiliconFlow：带参考图时优先使用编辑模型；无参考图时优先使用文生图模型
-        # 允许通过 config.edit_model / config.text_model 覆盖
+        # SiliconFlow：仅当显式配置了 edit_model/text_model，或用户未配置 model 时才替换，
+        # 否则尊重用户在设置中配置的 model（如 black-forest-labs/FLUX.1-schnell）。
         if 'siliconflow.cn' in base_url_lower:
             if all_reference_images:
-                payload["model"] = self.edit_model or 'Qwen/Qwen-Image-Edit'
+                if self.edit_model:
+                    payload["model"] = self.edit_model
+                elif not (payload.get("model") or "").strip():
+                    payload["model"] = 'Qwen/Qwen-Image-Edit'
             else:
-                payload["model"] = self.text_model or 'Qwen/Qwen-Image'
+                if self.text_model:
+                    payload["model"] = self.text_model
+                elif not (payload.get("model") or "").strip():
+                    payload["model"] = 'Qwen/Qwen-Image'
 
         model_lower = (payload.get("model") or "").lower()
         is_edit_model = any((edit_model or "").lower() in model_lower for edit_model in edit_models)

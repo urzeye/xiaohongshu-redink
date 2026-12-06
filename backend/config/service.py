@@ -16,11 +16,17 @@ class ConfigService:
     def load_image_providers_config(self) -> Dict[str, Any]:
         return Config.load_image_providers_config()
 
+    def load_raw_image_providers_config(self) -> Dict[str, Any]:
+        return Config.load_raw_image_providers_config()
+
     def save_image_providers_config(self, config: Dict[str, Any]) -> None:
         Config.save_image_providers_config(config)
 
     def load_text_providers_config(self) -> Dict[str, Any]:
         return Config.load_text_providers_config()
+
+    def load_raw_text_providers_config(self) -> Dict[str, Any]:
+        return Config.load_raw_text_providers_config()
 
     def save_text_providers_config(self, config: Dict[str, Any]) -> None:
         Config.save_text_providers_config(config)
@@ -28,8 +34,14 @@ class ConfigService:
     def load_search_providers_config(self) -> Dict[str, Any]:
         return Config.load_search_providers_config()
 
+    def load_raw_search_providers_config(self) -> Dict[str, Any]:
+        return Config.load_raw_search_providers_config()
+
     def save_search_providers_config(self, config: Dict[str, Any]) -> None:
         Config.save_search_providers_config(config)
+
+    def get_config_meta(self) -> Dict[str, Any]:
+        return Config.get_config_meta()
 
     def get_active_search_provider(self) -> str:
         return Config.get_active_search_provider()

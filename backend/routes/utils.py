@@ -52,19 +52,34 @@ def log_error(endpoint: str, error: Exception):
 
 def mask_api_key(key: str) -> str:
     """
-    遮盖 API Key，只显示前4位和后4位
+    统一遮盖 API Key，保留前后最多 4 位并用 **** 脱敏。
 
     Args:
         key: 原始 API Key
 
     Returns:
-        str: 遮盖后的 API Key
+        str: 遮盖后的 API Key（非空时恒含 ****）
     """
-    if not key:
+    cleaned = (key or '').strip() if isinstance(key, str) else ''
+    if not cleaned:
         return ''
-    if len(key) <= 8:
-        return '*' * len(key)
-    return key[:4] + '*' * (len(key) - 8) + key[-4:]
+    if len(cleaned) <= 8:
+        return '****'
+    return f"{cleaned[:4]}****{cleaned[-4:]}"
+
+
+def is_masked_api_key(value) -> bool:
+    """判断传入值是否为前端脱敏占位符（防止将 **** 写回覆盖真实 Key 或发往上游）。"""
+    if not isinstance(value, str):
+        return False
+    cleaned = value.strip()
+    if not cleaned:
+        return False
+    if '****' in cleaned:
+        return True
+    if len(cleaned) >= 4 and set(cleaned) == {'*'}:
+        return True
+    return False
 
 
 def prepare_providers_for_response(providers: dict) -> dict:
@@ -80,16 +95,23 @@ def prepare_providers_for_response(providers: dict) -> dict:
         dict: 处理后的服务商配置
     """
     result = {}
+    if not isinstance(providers, dict):
+        return result
     for name, config in providers.items():
+        if not isinstance(config, dict):
+            continue
         provider_copy = config.copy()
 
         # 返回脱敏的 api_key
-        if 'api_key' in provider_copy and provider_copy['api_key']:
-            provider_copy['api_key_masked'] = mask_api_key(provider_copy['api_key'])
+        raw_key = (provider_copy.get('api_key') or '').strip() if isinstance(provider_copy.get('api_key'), str) else ''
+        if raw_key:
+            provider_copy['api_key_masked'] = mask_api_key(raw_key)
+            provider_copy['_has_api_key'] = True
             # 不返回实际值，前端用空字符串表示"不修改"
             provider_copy['api_key'] = ''
         else:
             provider_copy['api_key_masked'] = ''
+            provider_copy['_has_api_key'] = False
             provider_copy['api_key'] = ''
 
         result[name] = provider_copy

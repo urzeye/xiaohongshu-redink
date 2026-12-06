@@ -9,7 +9,7 @@ active_provider: default
 providers:
   default:
     type: openai_compatible
-    api_key: "your-openai-compatible-api-key"
+    api_key: ""
     base_url: https://api.openai.com
     model: gpt-4o-mini
     endpoint_type: /v1/chat/completions

@@ -121,14 +121,9 @@ class AppSettings:
         logs_dir = Path(os.getenv("REDINK_LOGS_DIR")) if os.getenv("REDINK_LOGS_DIR") else project_root / "logs"
 
         try:
-            from dotenv import load_dotenv
+            from backend.config.settings import _load_dotenv_file
 
-            if (data_dir / ".env").is_file():
-                load_dotenv(data_dir / ".env", override=False)
-            elif (project_root / ".env").is_file():
-                load_dotenv(project_root / ".env", override=False)
-            else:
-                load_dotenv(override=False)
+            _load_dotenv_file()
         except Exception:
             pass
 

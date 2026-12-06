@@ -15,7 +15,12 @@ from backend.interfaces.http import json_response
 from .utils import log_request, log_error
 
 logger = logging.getLogger(__name__)
-outline_application_service = get_outline_application_service()
+outline_application_service = None
+
+
+def _get_outline_service():
+    """延迟获取大纲应用服务，避免模块导入期固化并支持配置热重载。"""
+    return outline_application_service or get_outline_application_service()
 
 
 def create_outline_blueprint():
@@ -75,7 +80,7 @@ def create_outline_blueprint():
 
             # 调用大纲生成服务
             logger.info(f"🔄 开始生成大纲，主题: {topic[:50]}...")
-            result = outline_application_service.generate_outline(
+            result = _get_outline_service().generate_outline(
                 topic,
                 images if images else None,
                 source_content=source_content,
@@ -144,7 +149,7 @@ def create_outline_blueprint():
                     }
                     yield f"event: start\ndata: {json.dumps(start_event, ensure_ascii=False)}\n\n"
 
-                    result = outline_application_service.generate_outline(
+                    result = _get_outline_service().generate_outline(
                         topic,
                         images if images else None,
                         source_content=source_content,
@@ -268,7 +273,7 @@ def create_outline_blueprint():
                     }
                     yield f"event: start\ndata: {json.dumps(start_event, ensure_ascii=False)}\n\n"
 
-                    result = outline_application_service.edit_outline_with_suggestions(
+                    result = _get_outline_service().edit_outline_with_suggestions(
                         topic=topic,
                         current_outline=current_outline,
                         current_pages=current_pages,
