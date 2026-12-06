@@ -1,12 +1,12 @@
 {
   "name": "redink",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "description": "RedInk · 小红书 AI 爆款图文创作与本地安全发布引擎",
   "private": true,
   "scripts": {
     "dev": "pnpm --dir frontend dev",
     "build": "pnpm --dir frontend build",
     "preview": "pnpm --dir frontend preview",
-    "serve": "uv run python backend/app.py"
+    "serve": "uv run python -m backend.app"
   }
 }
