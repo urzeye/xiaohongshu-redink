@@ -11,6 +11,8 @@
       role="button"
       tabindex="0"
       @click="$emit('select-tab', 'all')"
+      @keydown.enter="$emit('select-tab', 'all')"
+      @keydown.space.prevent="$emit('select-tab', 'all')"
     >
       <div class="stat-icon-circle primary">
         <svg
@@ -42,6 +44,8 @@
       role="button"
       tabindex="0"
       @click="$emit('select-tab', 'pending')"
+      @keydown.enter="$emit('select-tab', 'pending')"
+      @keydown.space.prevent="$emit('select-tab', 'pending')"
     >
       <div class="stat-icon-circle indigo">
         <svg
@@ -71,6 +75,8 @@
       role="button"
       tabindex="0"
       @click="$emit('select-tab', 'published')"
+      @keydown.enter="$emit('select-tab', 'published')"
+      @keydown.space.prevent="$emit('select-tab', 'published')"
     >
       <div class="stat-icon-circle green">
         <svg
@@ -100,6 +106,8 @@
       role="button"
       tabindex="0"
       @click="$emit('select-tab', 'draft')"
+      @keydown.enter="$emit('select-tab', 'draft')"
+      @keydown.space.prevent="$emit('select-tab', 'draft')"
     >
       <div class="stat-icon-circle orange">
         <svg

@@ -47,7 +47,9 @@
           :alt="`图片 ${idx + 1}`"
         />
         <button
+          type="button"
           class="remove-image-btn"
+          aria-label="移除参考图"
           @click="removeImage(idx)"
         >
           <svg
@@ -73,7 +75,7 @@
           </svg>
         </button>
       </div>
-      <div class="upload-hint">这些图片将用于生成封面和内容参考</div>
+      <div class="upload-hint">这些图片将用于生成封面和内容参考（刷新页面后需重新上传）</div>
     </div>
 
     <!-- 网页引用 -->
@@ -97,6 +99,7 @@
         />
         <button
           v-if="urlInput && scrapeStatus !== 'loading'"
+          type="button"
           class="url-clear-btn"
           @click="clearUrl"
           title="清空链接"
@@ -242,6 +245,7 @@
       </div>
       <div class="toolbar-right">
         <button
+          type="button"
           class="btn btn-primary generate-btn"
           @click="$emit('generate')"
           :disabled="!modelValue.trim() || loading"
@@ -543,11 +547,6 @@ function clearUrlState() {
   clearUrl();
 }
 
-function clampPageCount(value: number): number {
-  if (Number.isNaN(value)) return PAGE_COUNT_MIN;
-  return Math.max(PAGE_COUNT_MIN, Math.min(PAGE_COUNT_MAX, Math.trunc(value)));
-}
-
 function handleEnableSearchChange(event: Event) {
   const target = event.target as HTMLInputElement;
   const enabled = !!target.checked;
@@ -667,28 +666,35 @@ defineExpose({
 
 .remove-image-btn {
   position: absolute;
-  top: 4px;
-  right: 4px;
-  width: 22px;
-  height: 22px;
+  top: 2px;
+  right: 2px;
+  width: 24px;
+  height: 24px;
   border-radius: 50%;
-  background: rgba(0, 0, 0, 0.7);
+  background: rgba(0, 0, 0, 0.72);
   border: none;
   cursor: pointer;
   display: flex;
   align-items: center;
   justify-content: center;
-  color: white;
+  color: var(--text-on-primary);
   opacity: 0;
-  transition: opacity var(--transition-fast);
+  transition: opacity var(--transition-fast), background-color var(--transition-fast);
 }
 
-.uploaded-image-item:hover .remove-image-btn {
+.uploaded-image-item:hover .remove-image-btn,
+.remove-image-btn:focus-visible {
   opacity: 1;
 }
 
+@media (hover: none), (pointer: coarse) {
+  .remove-image-btn {
+    opacity: 1;
+  }
+}
+
 .remove-image-btn:hover {
-  background: #ef4444;
+  background: var(--color-error);
 }
 
 .upload-hint {
@@ -770,7 +776,7 @@ defineExpose({
 
 .switch-input:checked + .switch-ui::after {
   left: 20px;
-  background: var(--text-inverse);
+  background: var(--text-on-primary);
 }
 
 .switch-input:disabled + .switch-ui {
@@ -826,7 +832,7 @@ defineExpose({
   min-width: 20px;
   height: 20px;
   background: var(--primary);
-  color: var(--text-inverse);
+  color: var(--text-on-primary);
   border-radius: 10px;
   font-size: 11px;
   font-weight: 600;
@@ -844,7 +850,7 @@ defineExpose({
   min-width: 20px;
   height: 20px;
   background: var(--color-success);
-  color: var(--text-inverse);
+  color: var(--text-on-primary);
   border-radius: 10px;
   font-size: 11px;
   font-weight: 600;
@@ -969,7 +975,7 @@ defineExpose({
   align-items: center;
   gap: 8px;
   background: var(--primary);
-  color: #ffffff;
+  color: var(--text-on-primary);
   box-shadow: 0 4px 14px rgba(255, 36, 66, 0.28);
   transition: all var(--transition-fast);
 }

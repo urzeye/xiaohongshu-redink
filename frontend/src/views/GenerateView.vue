@@ -52,7 +52,7 @@
 import { onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
 import { useGeneratorStore } from "../stores/generator";
-import { createHistory, createImageJob, updateHistory } from "../api";
+import { createImageJob, updateHistory } from "../api";
 import CreationStepper from "../components/home/CreationStepper.vue";
 
 const router = useRouter();
@@ -62,17 +62,12 @@ const launching = ref(false);
 const errorText = ref("");
 
 async function ensureHistoryRecord() {
-  if (store.recordId) {
-    await updateHistory(store.recordId, { status: "generating" });
-    return;
-  }
-
-  const result = await createHistory(store.topic, {
+  const recordId = await store.ensureHistoryRecord(store.topic, {
     raw: store.outline.raw,
     pages: store.outline.pages,
   });
-  if (result.success && result.record_id) {
-    store.setRecordId(result.record_id);
+  if (recordId) {
+    await updateHistory(recordId, { status: "generating" });
   }
 }
 

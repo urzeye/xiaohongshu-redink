@@ -97,10 +97,11 @@
         v-for="(page, idx) in store.outline.pages"
         :key="page.index"
         class="card outline-card"
-        :draggable="!revising && !isPageLoading(page.index)"
+        :draggable="dragHandleArmedIndex === idx && !revising && !isPageLoading(page.index)"
         @dragstart="onDragStart($event, idx)"
         @dragover.prevent="onDragOver($event, idx)"
         @drop="onDrop($event, idx)"
+        @dragend="onDragEnd"
         :class="{
           'dragging-over': dragOverIndex === idx,
           'card-loading': isPageLoading(page.index),
@@ -118,9 +119,40 @@
 
           <div class="card-controls">
             <button
+              type="button"
+              class="icon-btn"
+              @click="movePageUp(idx)"
+              :disabled="idx === 0 || revising || isPageLoading(page.index)"
+              title="前移一页"
+              aria-label="前移一页"
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <polyline points="18 15 12 9 6 15"></polyline>
+              </svg>
+            </button>
+            <button
+              type="button"
+              class="icon-btn"
+              @click="movePageDown(idx)"
+              :disabled="idx === store.outline.pages.length - 1 || revising || isPageLoading(page.index)"
+              title="后移一页"
+              aria-label="后移一页"
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <polyline points="6 9 12 15 18 9"></polyline>
+              </svg>
+            </button>
+
+            <button
+              type="button"
               class="icon-btn mode-btn"
               @click="togglePageMode(page.index)"
               :title="
+                isPageInEditMode(page.index)
+                  ? '切换为预览模式'
+                  : '切换为编辑模式'
+              "
+              :aria-label="
                 isPageInEditMode(page.index)
                   ? '切换为预览模式'
                   : '切换为编辑模式'
@@ -160,7 +192,9 @@
             <n-tooltip trigger="hover">
               <template #trigger>
                 <button
+                  type="button"
                   class="icon-btn"
+                  aria-label="上传单页参考图"
                   @click="triggerUpload(page.index)"
                   :disabled="isPageLoading(page.index)"
                 >
@@ -188,12 +222,17 @@
                   </svg>
                 </button>
               </template>
-              上传参考图
+              上传参考图（刷新页面后需重新上传）
             </n-tooltip>
 
             <n-tooltip trigger="hover">
               <template #trigger>
-                <div class="drag-handle">
+                <div
+                  class="drag-handle"
+                  @mousedown="armDragHandle(idx)"
+                  @mouseup="disarmDragHandle"
+                  @mouseleave="disarmDragHandle"
+                >
                   <svg
                     width="14"
                     height="14"
@@ -202,40 +241,16 @@
                     stroke="currentColor"
                     stroke-width="2"
                   >
-                    <circle
-                      cx="9"
-                      cy="12"
-                      r="1"
-                    ></circle>
-                    <circle
-                      cx="9"
-                      cy="5"
-                      r="1"
-                    ></circle>
-                    <circle
-                      cx="9"
-                      cy="19"
-                      r="1"
-                    ></circle>
-                    <circle
-                      cx="15"
-                      cy="12"
-                      r="1"
-                    ></circle>
-                    <circle
-                      cx="15"
-                      cy="5"
-                      r="1"
-                    ></circle>
-                    <circle
-                      cx="15"
-                      cy="19"
-                      r="1"
-                    ></circle>
+                    <circle cx="9" cy="12" r="1"></circle>
+                    <circle cx="9" cy="5" r="1"></circle>
+                    <circle cx="9" cy="19" r="1"></circle>
+                    <circle cx="15" cy="12" r="1"></circle>
+                    <circle cx="15" cy="5" r="1"></circle>
+                    <circle cx="15" cy="19" r="1"></circle>
                   </svg>
                 </div>
               </template>
-              拖拽排序
+              按住此手柄拖拽排序
             </n-tooltip>
 
             <n-popconfirm
@@ -245,7 +260,9 @@
             >
               <template #trigger>
                 <button
+                  type="button"
                   class="icon-btn danger"
+                  aria-label="删除此页"
                   :disabled="isPageLoading(page.index) || store.outline.pages.length <= 1"
                   :title="store.outline.pages.length <= 1 ? '至少需要保留 1 页大纲' : '删除此页'"
                 >
@@ -257,18 +274,8 @@
                     stroke="currentColor"
                     stroke-width="2"
                   >
-                    <line
-                      x1="18"
-                      y1="6"
-                      x2="6"
-                      y2="18"
-                    ></line>
-                    <line
-                      x1="6"
-                      y1="6"
-                      x2="18"
-                      y2="18"
-                    ></line>
+                    <line x1="18" y1="6" x2="6" y2="18"></line>
+                    <line x1="6" y1="6" x2="18" y2="18"></line>
                   </svg>
                 </button>
               </template>
@@ -287,28 +294,34 @@
 
         <div
           v-if="page.user_image"
-          class="reference-image-preview"
+          class="reference-image-row"
         >
-          <img
-            :src="getPageImageSrc(page.user_image)"
-            alt="参考图预览"
-          />
-          <n-tooltip trigger="hover">
-            <template #trigger>
-              <button
-                class="remove-btn"
-                @click.stop="store.setPageImage(page.index, undefined)"
-              >
-                ×
-              </button>
-            </template>
-            移除参考图
-          </n-tooltip>
+          <div class="reference-image-preview">
+            <img
+              :src="getPageImageSrc(page.user_image)"
+              alt="参考图预览"
+            />
+            <n-tooltip trigger="hover">
+              <template #trigger>
+                <button
+                  type="button"
+                  class="remove-btn"
+                  aria-label="移除参考图"
+                  @click.stop="store.setPageImage(page.index, undefined)"
+                >
+                  ×
+                </button>
+              </template>
+              移除参考图
+            </n-tooltip>
+          </div>
+          <span class="reference-image-hint">本页参考图仅当前会话有效，刷新页面需重新上传</span>
         </div>
 
         <div class="content-panel">
           <textarea
             v-if="isPageInEditMode(page.index)"
+            :ref="(el) => setTextareaRef(el, page.index)"
             v-model="page.content"
             class="textarea-paper"
             placeholder="在此输入文案..."
@@ -318,6 +331,8 @@
           <div
             v-else
             class="markdown-preview"
+            title="双击内容快速进入编辑模式"
+            @dblclick="enterEditMode(page.index)"
             v-html="renderMarkdown(page.content)"
           ></div>
         </div>
@@ -367,7 +382,8 @@
         </div>
       </div>
 
-      <div
+      <button
+        type="button"
         class="card add-card-dashed"
         @click="addPage('content')"
       >
@@ -375,7 +391,7 @@
           <div class="add-icon">+</div>
           <span>添加页面</span>
         </div>
-      </div>
+      </button>
     </div>
 
     <div
@@ -416,9 +432,9 @@ import { useGeneratorStore } from "../stores/generator";
 import { useMessage, NTooltip, NPopconfirm } from "naive-ui";
 import CreationStepper from "../components/home/CreationStepper.vue";
 import {
+  API_BASE_URL,
+  getAccessToken,
   updateHistory,
-  createHistory,
-  editOutlineStream,
   type Page,
 } from "../api";
 
@@ -428,13 +444,17 @@ const message = useMessage();
 
 const dragOverIndex = ref<number | null>(null);
 const draggedIndex = ref<number | null>(null);
+const dragHandleArmedIndex = ref<number | null>(null);
 const fileInputs = ref<Record<number, HTMLInputElement>>({});
+const textareaRefs = ref<Record<number, HTMLTextAreaElement>>({});
 const pageEditModeMap = ref<Record<number, boolean>>({});
 const revisionRequest = ref("");
 const revising = ref(false);
 const revisionMessage = ref("");
 const suggestionSyncing = ref(false);
 const revisingPageMap = ref<Record<number, boolean>>({});
+let editStreamAbortController: AbortController | null = null;
+let isComponentAlive = true;
 
 type OutlineTypingTip = {
   icon: string;
@@ -464,6 +484,24 @@ const setFileInputRef = (el: any, index: number) => {
     fileInputs.value[index] = el as HTMLInputElement;
   } else {
     delete fileInputs.value[index];
+  }
+};
+
+const setTextareaRef = (el: any, index: number) => {
+  if (el) {
+    textareaRefs.value[index] = el as HTMLTextAreaElement;
+  } else {
+    delete textareaRefs.value[index];
+  }
+};
+
+const armDragHandle = (idx: number) => {
+  dragHandleArmedIndex.value = idx;
+};
+
+const disarmDragHandle = () => {
+  if (draggedIndex.value === null) {
+    dragHandleArmedIndex.value = null;
   }
 };
 
@@ -503,6 +541,7 @@ const getPageTypeName = (type: string) => {
 
 const onDragStart = (e: DragEvent, index: number) => {
   if (
+    dragHandleArmedIndex.value !== index ||
     revising.value ||
     isPageLoading(store.outline.pages[index]?.index ?? -1)
   ) {
@@ -529,6 +568,23 @@ const onDrop = (_e: DragEvent, index: number) => {
     store.movePage(draggedIndex.value, index);
   }
   draggedIndex.value = null;
+  dragHandleArmedIndex.value = null;
+};
+
+const onDragEnd = () => {
+  dragOverIndex.value = null;
+  draggedIndex.value = null;
+  dragHandleArmedIndex.value = null;
+};
+
+const movePageUp = (idx: number) => {
+  if (idx <= 0 || revising.value) return;
+  store.movePage(idx, idx - 1);
+};
+
+const movePageDown = (idx: number) => {
+  if (idx >= store.outline.pages.length - 1 || revising.value) return;
+  store.movePage(idx, idx + 1);
 };
 
 const deletePage = (index: number) => {
@@ -542,8 +598,18 @@ const deletePage = (index: number) => {
 
 const addPage = (type: "cover" | "content" | "summary") => {
   store.addPage(type, "");
+  const newIndex = store.outline.pages[store.outline.pages.length - 1]?.index;
+  if (typeof newIndex === "number") {
+    pageEditModeMap.value = {
+      ...pageEditModeMap.value,
+      [newIndex]: true,
+    };
+  }
   nextTick(() => {
     window.scrollTo({ top: document.body.scrollHeight, behavior: "smooth" });
+    if (typeof newIndex === "number") {
+      textareaRefs.value[newIndex]?.focus();
+    }
   });
 };
 
@@ -559,6 +625,13 @@ const startGeneration = async () => {
     message.warning("请至少保留 1 页大纲内容后再开始生成");
     return;
   }
+  const hasNonEmptyContent = store.outline.pages.some(
+    (page) => String(page.content || "").trim().length > 0,
+  );
+  if (!hasNonEmptyContent) {
+    message.warning("大纲页面内容全部为空，请至少填写一页文案后再开始生成");
+    return;
+  }
 
   isStartingGeneration.value = true;
   try {
@@ -566,7 +639,7 @@ const startGeneration = async () => {
       clearTimeout(saveTimer);
       saveTimer = null;
     }
-    await autoSaveOutline();
+    await autoSaveOutline(true);
     router.push("/redbook/generate");
   } catch (err: any) {
     message.error("大纲保存失败，请重试: " + (err?.message || String(err)));
@@ -585,9 +658,29 @@ const syncPageEditModeMap = () => {
 
 const isPageInEditMode = (index: number) => !!pageEditModeMap.value[index];
 
+const enterEditMode = (index: number) => {
+  if (isPageLoading(index)) return;
+  pageEditModeMap.value = {
+    ...pageEditModeMap.value,
+    [index]: true,
+  };
+  nextTick(() => {
+    textareaRefs.value[index]?.focus();
+  });
+};
+
 const togglePageMode = (index: number) => {
   if (isPageLoading(index)) return;
-  pageEditModeMap.value[index] = !pageEditModeMap.value[index];
+  const nextEditing = !pageEditModeMap.value[index];
+  pageEditModeMap.value = {
+    ...pageEditModeMap.value,
+    [index]: nextEditing,
+  };
+  if (nextEditing) {
+    nextTick(() => {
+      textareaRefs.value[index]?.focus();
+    });
+  }
 };
 
 const isPageLoading = (index: number) => !!revisingPageMap.value[index];
@@ -825,29 +918,47 @@ const showRevisionMessage = (message: string, duration = 2600) => {
   }
 };
 
-const autoSaveOutline = async () => {
+const autoSaveOutline = async (throwOnError = false) => {
+  if (!store.outline.pages || store.outline.pages.length === 0) return;
+
   if (!store.recordId) {
+    await store.ensureHistoryRecord(store.topic || "未命名主题", {
+      raw: store.outline.raw,
+      pages: store.outline.pages,
+    });
+  }
+
+  if (!store.recordId) {
+    if (throwOnError) {
+      throw new Error("未能创建历史记录，请检查后端连接");
+    }
     console.warn("未找到历史记录ID，无法自动保存");
     return;
   }
-  if (!store.outline.pages || store.outline.pages.length === 0) return;
 
   try {
     const result = await updateHistory(store.recordId, {
       outline: { raw: store.outline.raw, pages: store.outline.pages },
     });
     if (!result.success) {
-      console.error("自动保存失败:", result.error);
+      const errMsg = result.error || "保存大纲失败";
+      console.error("自动保存失败:", errMsg);
+      if (throwOnError) {
+        throw new Error(errMsg);
+      }
     }
   } catch (error) {
     console.error("自动保存出错:", error);
+    if (throwOnError) {
+      throw error;
+    }
   }
 };
 
 const debouncedSave = () => {
   if (saveTimer !== null) clearTimeout(saveTimer);
   saveTimer = window.setTimeout(() => {
-    autoSaveOutline();
+    void autoSaveOutline(false);
     saveTimer = null;
   }, 300);
 };
@@ -856,18 +967,10 @@ const checkAndCreateHistory = async () => {
   if (store.recordId) return;
   if (!store.outline.pages || store.outline.pages.length === 0) return;
 
-  try {
-    const result = await createHistory(
-      store.topic || "未命名主题",
-      { raw: store.outline.raw, pages: store.outline.pages },
-      store.taskId || undefined,
-    );
-    if (result.success && result.record_id) {
-      store.setRecordId(result.record_id);
-    }
-  } catch (error) {
-    console.error("创建历史记录出错:", error);
-  }
+  await store.ensureHistoryRecord(store.topic || "未命名主题", {
+    raw: store.outline.raw,
+    pages: store.outline.pages,
+  });
 };
 
 const normalizeStreamPage = (page: any, fallbackIndex: number): Page => {
@@ -904,52 +1007,154 @@ const runOutlineEditStream = async (
   onPageEvent?: (page: Page) => void,
 ): Promise<{ outline: string; pages: Page[] }> => {
   const streamedPages: Page[] = [];
+  editStreamAbortController?.abort();
+  const controller = new AbortController();
+  editStreamAbortController = controller;
 
-  return new Promise((resolve, reject) => {
-    editOutlineStream(
-      {
+  const token = getAccessToken();
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+  };
+
+  try {
+    const response = await fetch(`${API_BASE_URL}/outline/edit/stream`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
         topic: store.topic || "未命名主题",
         current_outline: store.outline.raw,
         current_pages: store.outline.pages,
         revision_request: revisionText,
         mode,
-      },
-      () => {},
-      (event) => {
-        const normalized = normalizeStreamPage(
-          event.page,
-          streamedPages.length,
-        );
-        streamedPages[normalized.index] = normalized;
-        onPageEvent?.(normalized);
+      }),
+      signal: controller.signal,
+    });
 
-        if (mode === "suggest_only") {
-          const target = store.outline.pages.find(
-            (p) => p.index === normalized.index,
+    if (!response.ok) {
+      throw new Error(`HTTP error! status: ${response.status}`);
+    }
+
+    const reader = response.body?.getReader();
+    if (!reader) {
+      throw new Error("无法读取响应流");
+    }
+
+    const decoder = new TextDecoder();
+    let buffer = "";
+    let currentEventType = "message";
+    let currentDataLines: string[] = [];
+    let finalOutput: { outline: string; pages: Page[] } | null = null;
+    let streamFailure: Error | null = null;
+
+    const dispatchEvent = () => {
+      if (currentDataLines.length === 0) {
+        currentEventType = "message";
+        return;
+      }
+      const rawData = currentDataLines.join("\n").trim();
+      currentDataLines = [];
+      if (!rawData) {
+        currentEventType = "message";
+        return;
+      }
+      try {
+        const parsed = JSON.parse(rawData);
+        if (currentEventType === "page" && isComponentAlive) {
+          const normalized = normalizeStreamPage(
+            parsed.page,
+            streamedPages.length,
           );
-          if (target && normalized.image_suggestion) {
-            target.image_suggestion = normalized.image_suggestion;
+          streamedPages[normalized.index] = normalized;
+          onPageEvent?.(normalized);
+
+          if (mode === "suggest_only") {
+            const target = store.outline.pages.find(
+              (p) => p.index === normalized.index,
+            );
+            if (target && normalized.image_suggestion) {
+              target.image_suggestion = normalized.image_suggestion;
+            }
+          }
+        } else if (currentEventType === "finish") {
+          const pages =
+            Array.isArray(parsed.pages) && parsed.pages.length > 0
+              ? parsed.pages.map((page: any, idx: number) =>
+                  normalizeStreamPage(page, idx),
+                )
+              : streamedPages.filter(Boolean);
+          finalOutput = {
+            outline: parsed.outline || store.outline.raw,
+            pages,
+          };
+        } else if (currentEventType === "error") {
+          streamFailure = new Error(parsed.error || "流式编辑失败");
+        }
+      } catch (e) {
+        console.error("解析流式编辑数据失败:", e);
+      } finally {
+        currentEventType = "message";
+      }
+    };
+
+    const consume = (flushRemaining: boolean) => {
+      let newlineIndex = buffer.indexOf("\n");
+      while (newlineIndex >= 0) {
+        let line = buffer.slice(0, newlineIndex);
+        buffer = buffer.slice(newlineIndex + 1);
+        if (line.endsWith("\r")) line = line.slice(0, -1);
+
+        if (!line.trim()) {
+          dispatchEvent();
+        } else if (line.startsWith("event:")) {
+          currentEventType = line.slice(6).trim() || "message";
+        } else if (line.startsWith("data:")) {
+          currentDataLines.push(line.slice(5).trimStart());
+        }
+        newlineIndex = buffer.indexOf("\n");
+      }
+
+      if (flushRemaining) {
+        if (buffer.length > 0) {
+          let line = buffer;
+          buffer = "";
+          if (line.endsWith("\r")) line = line.slice(0, -1);
+          if (line.startsWith("event:")) {
+            currentEventType = line.slice(6).trim() || "message";
+          } else if (line.startsWith("data:")) {
+            currentDataLines.push(line.slice(5).trimStart());
           }
         }
-      },
-      (event) => {
-        const pages =
-          Array.isArray(event.pages) && event.pages.length > 0
-            ? event.pages.map((page, idx) => normalizeStreamPage(page, idx))
-            : streamedPages.filter(Boolean);
-        resolve({
-          outline: event.outline || store.outline.raw,
-          pages,
-        });
-      },
-      (event) => {
-        reject(new Error(event.error || "流式编辑失败"));
-      },
-      (error) => {
-        reject(error);
-      },
-    );
-  });
+        dispatchEvent();
+      }
+    };
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (value) {
+        buffer += decoder.decode(value, { stream: true });
+        consume(false);
+      }
+      if (done) {
+        buffer += decoder.decode();
+        consume(true);
+        break;
+      }
+    }
+
+    if (streamFailure) {
+      throw streamFailure;
+    }
+
+    return finalOutput || {
+      outline: store.outline.raw,
+      pages: streamedPages.filter(Boolean),
+    };
+  } finally {
+    if (editStreamAbortController === controller) {
+      editStreamAbortController = null;
+    }
+  }
 };
 
 const syncSuggestionsWithAI = async () => {
@@ -971,6 +1176,7 @@ const syncSuggestionsWithAI = async () => {
     }
     showRevisionMessage("已生成配图建议");
   } catch (error: any) {
+    if (error?.name === "AbortError" || !isComponentAlive) return;
     showRevisionMessage(error?.message || "生成配图建议失败", 4200);
   } finally {
     suggestionSyncing.value = false;
@@ -1032,6 +1238,7 @@ const applyRevisionRequest = async () => {
 
     showRevisionMessage("已根据修改需求重新生成大纲");
   } catch (error: any) {
+    if (error?.name === "AbortError" || !isComponentAlive) return;
     showRevisionMessage(error?.message || "重新生成失败，请稍后重试", 4200);
   } finally {
     revising.value = false;
@@ -1041,6 +1248,7 @@ const applyRevisionRequest = async () => {
 };
 
 onMounted(() => {
+  isComponentAlive = true;
   activeTypingTipIndex.value = Math.floor(
     Math.random() * outlineTypingTips.length,
   );
@@ -1051,6 +1259,9 @@ onMounted(() => {
 });
 
 onUnmounted(() => {
+  isComponentAlive = false;
+  editStreamAbortController?.abort();
+  editStreamAbortController = null;
   if (saveTimer !== null) {
     clearTimeout(saveTimer);
     saveTimer = null;
@@ -1113,7 +1324,7 @@ watch(
   color: var(--text-secondary);
   font-size: 13px;
   box-shadow: var(--shadow-sm);
-  transition: all var(--transition-normal);
+  transition: all var(--transition-base);
 }
 
 .typing-tip-banner:hover {
@@ -1220,7 +1431,7 @@ watch(
   font-size: 16px;
   font-weight: 700;
   letter-spacing: 0.02em;
-  color: #ffffff;
+  color: var(--text-on-primary);
   background: var(--primary);
   box-shadow: 0 4px 12px rgba(255, 36, 66, 0.28);
   font-variant-numeric: tabular-nums;
@@ -1238,9 +1449,9 @@ watch(
 }
 
 .page-type.cover {
-  background: var(--color-primary-alpha);
+  background: var(--primary-light);
   color: var(--primary);
-  border-color: var(--color-primary-alpha);
+  border-color: var(--primary-light);
 }
 
 .page-type.content {
@@ -1257,21 +1468,36 @@ watch(
 .card-controls {
   display: flex;
   align-items: center;
-  gap: 10px;
-  opacity: 0.45;
-  transition: opacity 0.2s;
+  gap: 4px;
+  opacity: 0.72;
+  transition: opacity var(--transition-fast);
 }
 
-.outline-card:hover .card-controls {
+.outline-card:hover .card-controls,
+.outline-card:focus-within .card-controls {
   opacity: 1;
+}
+
+@media (hover: none), (pointer: coarse) {
+  .card-controls {
+    opacity: 1;
+  }
 }
 
 .drag-handle {
   cursor: grab;
-  padding: 4px;
-  border-radius: 4px;
-  transition: background 0.2s;
-  color: var(--text-muted);
+  min-width: 32px;
+  min-height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-xs);
+  transition: background var(--transition-fast), color var(--transition-fast);
+  color: var(--text-secondary);
+}
+
+.drag-handle:active {
+  cursor: grabbing;
 }
 
 .drag-handle:hover {
@@ -1284,12 +1510,13 @@ watch(
   border: none;
   cursor: pointer;
   color: var(--text-sub);
-  width: 24px;
-  height: 24px;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-xs);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  transition: color 0.2s;
+  transition: color var(--transition-fast), background-color var(--transition-fast);
 }
 
 .icon-btn:disabled {
@@ -1300,29 +1527,45 @@ watch(
 
 .icon-btn:disabled:hover {
   color: var(--text-placeholder);
+  background: transparent;
 }
 
 .icon-btn:hover {
   color: var(--primary);
+  background: var(--bg-hover);
 }
 
 .icon-btn.mode-btn:hover {
-  color: var(--color-error-hover, #ff5f6d);
+  color: var(--primary-hover);
 }
 
 .icon-btn.danger:hover {
-  color: var(--color-error, #ef4444);
+  color: var(--color-error);
+  background: var(--color-error-bg);
+}
+
+.reference-image-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0 16px 12px;
 }
 
 .reference-image-preview {
-  margin-bottom: 12px;
   position: relative;
-  width: 84px;
-  height: 112px;
+  width: 72px;
+  height: 96px;
   border-radius: 8px;
   overflow: hidden;
   border: 1px solid var(--border-color);
   background: var(--bg-elevated);
+  flex-shrink: 0;
+}
+
+.reference-image-hint {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-secondary);
 }
 
 .reference-image-preview img {
@@ -1335,21 +1578,21 @@ watch(
   position: absolute;
   top: 4px;
   right: 4px;
-  width: 18px;
-  height: 18px;
+  width: 24px;
+  height: 24px;
   border: none;
   border-radius: 50%;
   display: flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  background: rgba(0, 0, 0, 0.58);
-  color: var(--text-on-primary, #fff);
+  background: rgba(0, 0, 0, 0.68);
+  color: var(--text-on-primary);
   line-height: 1;
 }
 
 .remove-btn:hover {
-  background: rgba(239, 68, 68, 0.92);
+  background: var(--color-error);
 }
 
 .content-panel {
@@ -1366,7 +1609,7 @@ watch(
   background: transparent;
   color: var(--text-main);
   font-size: 14px;
-  line-height: 1.6;
+  line-height: 1.65;
   resize: none;
   padding: 16px;
   font-family: inherit;
@@ -1374,32 +1617,39 @@ watch(
 }
 
 .textarea-paper::placeholder {
-  color: var(--text-muted);
+  color: var(--text-secondary);
 }
 
 .markdown-preview {
   flex: 1;
   padding: 16px;
   font-size: 14px;
-  line-height: 1.6;
+  line-height: 1.65;
   color: var(--text-main);
   word-break: break-word;
   overflow: auto;
+  cursor: text;
 }
 
 .markdown-preview :deep(h1) {
-  font-size: 34px;
-  margin: 6px 0 12px;
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1.4;
+  margin: 4px 0 10px;
 }
 
 .markdown-preview :deep(h2) {
-  font-size: 26px;
-  margin: 6px 0 10px;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.4;
+  margin: 4px 0 8px;
 }
 
 .markdown-preview :deep(h3) {
-  font-size: 20px;
-  margin: 6px 0 8px;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.4;
+  margin: 4px 0 6px;
 }
 
 .markdown-preview :deep(p) {
@@ -1409,7 +1659,7 @@ watch(
 
 .markdown-preview :deep(ul),
 .markdown-preview :deep(ol) {
-  padding-left: 24px;
+  padding-left: 22px;
   margin: 0 0 10px;
 }
 
@@ -1421,13 +1671,14 @@ watch(
   display: inline-block;
   padding: 1px 6px;
   border-radius: 6px;
-  background: var(--color-primary-alpha);
+  background: var(--primary-light);
   color: var(--primary);
-  font-size: 14px;
+  font-size: 13px;
+  font-family: var(--font-mono);
 }
 
 .markdown-preview :deep(.md-empty) {
-  color: var(--text-muted);
+  color: var(--text-secondary);
   font-style: italic;
 }
 
@@ -1453,13 +1704,13 @@ watch(
 .suggestion-content {
   max-height: 96px;
   overflow: auto;
-  font-size: 15px;
-  line-height: 1.7;
+  font-size: 13px;
+  line-height: 1.6;
   color: var(--text-sub);
   padding: 8px 10px;
-  border-radius: 10px;
-  border: 1px solid rgba(255, 95, 109, 0.18);
-  background: rgba(255, 255, 255, 0.02);
+  border-radius: 8px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-elevated);
 }
 
 .suggestion-content.loading {
@@ -1477,17 +1728,19 @@ watch(
   padding: 2px 8px;
   border-radius: 10px;
   pointer-events: none;
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
 }
 
 .page-loading-overlay {
   position: absolute;
   inset: 12px;
   border-radius: 16px;
-  border: 1px solid var(--color-primary-alpha);
+  border: 1px solid var(--primary-light);
   background: linear-gradient(
     145deg,
-    var(--bg-overlay-start),
-    var(--bg-overlay-end)
+    var(--color-bg-base-alpha-70),
+    var(--color-bg-base-alpha-60)
   );
   backdrop-filter: blur(4px);
   display: flex;
@@ -1518,20 +1771,21 @@ watch(
   width: 34px;
   height: 34px;
   border-radius: 50%;
-  border: 2px solid var(--color-primary-alpha);
+  border: 2px solid var(--primary-light);
   border-top-color: var(--primary);
-  box-shadow: 0 0 20px var(--color-primary-shadow);
+  box-shadow: 0 0 20px rgba(255, 36, 66, 0.3);
   animation: pageSpin 0.9s linear infinite;
 }
 
 .loading-text {
   font-size: 13px;
-  color: var(--primary-light);
+  color: var(--primary);
   font-weight: 600;
   letter-spacing: 0.03em;
 }
 
 .add-card-dashed {
+  width: 100%;
   border: 2px dashed var(--border-color);
   background: transparent;
   box-shadow: none;
@@ -1541,12 +1795,12 @@ watch(
   cursor: pointer;
   min-height: 280px;
   border-radius: 12px;
-  transition: all 0.2s;
+  transition: all var(--transition-fast);
 }
 
 .add-card-dashed:hover {
   border-color: var(--primary);
-  background: var(--color-primary-alpha);
+  background: var(--primary-fade);
 }
 
 .add-content {
@@ -1571,28 +1825,29 @@ watch(
   justify-content: center;
   font-size: 24px;
   font-weight: 300;
-  transition: all 0.2s;
+  transition: all var(--transition-fast);
 }
 
 .add-card-dashed:hover .add-icon {
   background: var(--primary);
-  color: var(--text-inverse);
+  color: var(--text-on-primary);
 }
 
 /* Floating AI Revision input */
 .revision-float-box {
   position: fixed;
   bottom: 24px;
-  left: calc(50% + var(--sidebar-width, 260px) / 2);
+  left: calc(50% + var(--sidebar-width, 280px) / 2);
   transform: translateX(-50%);
-  width: min(760px, calc(100vw - var(--sidebar-width, 260px) - 48px));
+  width: min(760px, calc(100vw - var(--sidebar-width, 280px) - 48px));
   background: var(--bg-card);
   border: 1px solid var(--border-color);
   border-radius: 100px;
-  padding: 6px 12px;
+  padding: 6px 10px;
   display: flex;
   align-items: center;
-  box-shadow: var(--shadow-xl);
+  gap: 8px;
+  box-shadow: var(--shadow-lg);
   z-index: 100;
   backdrop-filter: blur(10px);
   transition: left var(--transition-base), width var(--transition-base);
@@ -1608,7 +1863,7 @@ watch(
   height: 44px;
   border: 1px solid var(--border-color);
   border-radius: 999px;
-  background: var(--bg-elevated);
+  background: var(--bg-input);
   color: var(--text-main);
   font-size: 14px;
   padding: 0 16px;
@@ -1617,16 +1872,17 @@ watch(
 .revision-input:focus {
   outline: none;
   border-color: var(--primary);
-  box-shadow: 0 0 0 2px var(--color-primary-alpha);
+  box-shadow: 0 0 0 3px var(--primary-fade);
 }
 
 .revision-btn {
   height: 44px;
-  min-width: 126px;
-  border: none;
+  min-width: 120px;
+  padding: 0 20px;
+  border: 1px solid var(--primary);
   border-radius: 999px;
-  background: linear-gradient(135deg, #ff5f6d, #ff3f5c);
-  color: #fff;
+  background: var(--primary-light);
+  color: var(--primary);
   font-size: 14px;
   font-weight: 600;
   cursor: pointer;
@@ -1634,6 +1890,8 @@ watch(
 }
 
 .revision-btn:hover:not(:disabled) {
+  background: var(--primary);
+  color: var(--text-on-primary);
   transform: translateY(-1px);
 }
 
@@ -1644,17 +1902,24 @@ watch(
 
 .revision-message {
   position: fixed;
-  left: 50%;
+  left: calc(50% + var(--sidebar-width, 280px) / 2);
   transform: translateX(-50%);
   bottom: 86px;
-  color: var(--primary-light);
-  background: var(--color-primary-alpha);
-  border: 1px solid var(--color-primary-alpha);
+  color: var(--primary);
+  background: var(--bg-card);
+  border: 1px solid var(--primary);
+  box-shadow: var(--shadow-sm);
   border-radius: 999px;
   padding: 6px 14px;
   font-size: 12px;
+  font-weight: 500;
   z-index: 91;
   pointer-events: none;
+  transition: left var(--transition-base);
+}
+
+:global(#app.sidebar-collapsed) .revision-message {
+  left: calc(50% + 36px);
 }
 
 .bottom-space {
@@ -1702,6 +1967,11 @@ watch(
     left: 50% !important;
     width: calc(100vw - 28px) !important;
     bottom: 14px;
+  }
+
+  .revision-message {
+    left: 50% !important;
+    bottom: 76px;
   }
 
   .revision-btn {

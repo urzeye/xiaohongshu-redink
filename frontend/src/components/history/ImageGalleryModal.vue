@@ -2,7 +2,7 @@
   <!-- 图片画廊模态框 -->
   <div
     v-if="visible && record"
-    class="modal-fullscreen"
+    class="gallery-modal modal-fullscreen"
     @click="$emit('close')"
   >
     <div
@@ -46,7 +46,7 @@
               v-else-if="record.status === 'completed'"
               class="pending-meta-badge"
             >
-              🟣 待发布
+              待发布
             </span>
             <a
               v-if="record.post_url"
@@ -180,7 +180,9 @@
             打包下载
           </button>
           <button
+            type="button"
             class="close-icon"
+            aria-label="关闭画廊"
             @click="$emit('close')"
           >
             ×
@@ -202,8 +204,8 @@
               :class="{ regenerating: regeneratingImages.has(idx) }"
             >
               <n-image
-                :src="getImageUrl(img, record.images.task_id)"
-                :preview-src="getOriginalImageUrl(img, record.images.task_id)"
+                :src="getImageUrl(img, record.images.task_id, idx)"
+                :preview-src="getOriginalImageUrl(img, record.images.task_id, idx)"
                 lazy
                 :img-props="{
                   loading: 'lazy',
@@ -216,6 +218,7 @@
               />
               <div class="modal-img-overlay">
                 <button
+                  type="button"
                   class="modal-overlay-btn"
                   @click="$emit('regenerate', idx)"
                   :disabled="regeneratingImages.has(idx)"
@@ -240,18 +243,19 @@
               class="placeholder"
               v-else
             >
-              Waiting...
+              等待生成...
             </div>
 
             <div class="img-footer">
-              <span>Page {{ idx + 1 }}</span>
-              <span
+              <span class="tabular-nums">第 {{ idx + 1 }} 页</span>
+              <button
                 v-if="img"
+                type="button"
                 class="download-link"
                 @click="$emit('download', img, idx)"
               >
                 下载
-              </span>
+              </button>
             </div>
           </div>
         </div>
@@ -301,11 +305,19 @@ interface ViewingRecord {
 }
 
 // 定义 Props
-const props = defineProps<{
-  visible: boolean;
-  record: ViewingRecord | null;
-  regeneratingImages: Set<number>;
-}>();
+const props = withDefaults(
+  defineProps<{
+    visible: boolean;
+    record: ViewingRecord | null;
+    regeneratingImages: Set<number>;
+    imageCacheBuster?: Record<number, number>;
+    escEnabled?: boolean;
+  }>(),
+  {
+    imageCacheBuster: () => ({}),
+    escEnabled: true,
+  },
+);
 
 // 定义 Emits
 const emit = defineEmits<{
@@ -349,7 +361,7 @@ const titleExpanded = ref(false);
 const failedThumbs = ref(new Set<string>());
 
 function handleEsc(e: KeyboardEvent) {
-  if (e.key === "Escape" && props.visible) {
+  if (e.key === "Escape" && props.visible && props.escEnabled) {
     emit("close");
   }
 }
@@ -362,20 +374,26 @@ onUnmounted(() => {
   window.removeEventListener("keydown", handleEsc);
 });
 
-function getImageUrl(filename: string, taskId: string) {
+function getImageUrl(filename: string, taskId: string, idx: number) {
   const baseUrl = buildImageUrl(
     taskId,
     filename,
     !failedThumbs.value.has(filename),
   );
+  const bust = props.imageCacheBuster?.[idx];
+  if (bust) {
+    return appendUrlParams(baseUrl, { t: bust });
+  }
   if (failedThumbs.value.has(filename)) {
     return appendUrlParams(baseUrl, { retry: Date.now() });
   }
   return baseUrl;
 }
 
-function getOriginalImageUrl(filename: string, taskId: string) {
-  return buildImageUrl(taskId, filename, false);
+function getOriginalImageUrl(filename: string, taskId: string, idx: number) {
+  const baseUrl = buildImageUrl(taskId, filename, false);
+  const bust = props.imageCacheBuster?.[idx];
+  return bust ? appendUrlParams(baseUrl, { t: bust }) : baseUrl;
 }
 
 function handleImageError(filename: string) {
@@ -581,13 +599,22 @@ const formattedDate = computed(() => {
   align-items: center;
   justify-content: center;
   opacity: 0;
-  transition: opacity 0.15s ease-out;
+  transition: opacity var(--transition-fast);
   pointer-events: none;
-  will-change: opacity;
 }
 
-.modal-img-preview:hover .modal-img-overlay {
+.modal-img-preview:hover .modal-img-overlay,
+.modal-img-preview:focus-within .modal-img-overlay {
   opacity: 1;
+}
+
+@media (hover: none), (pointer: coarse) {
+  .modal-img-overlay {
+    opacity: 1;
+    background: linear-gradient(to top, rgba(0, 0, 0, 0.55) 0%, transparent 60%);
+    align-items: flex-end;
+    padding-bottom: 10px;
+  }
 }
 
 /* 重绘中状态 */
@@ -611,23 +638,23 @@ const formattedDate = computed(() => {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 10px 20px;
-  background: rgba(0, 0, 0, 0.45);
+  padding: 8px 16px;
+  min-height: 34px;
+  background: rgba(0, 0, 0, 0.52);
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
-  border: 1px solid rgba(255, 255, 255, 0.2);
-  border-radius: 24px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: var(--radius-pill);
   cursor: pointer;
   pointer-events: auto;
   font-size: 13px;
   font-weight: 500;
-  color: white;
-  transition: all 0.3s cubic-bezier(0.25, 0.8, 0.25, 1);
-  will-change: transform;
+  color: var(--text-on-primary);
+  transition: all var(--transition-fast);
 }
 
 .modal-overlay-btn:hover {
-  background: var(--primary, #ff2442);
+  background: var(--primary);
   border-color: transparent;
   transform: translateY(-2px);
   box-shadow: 0 4px 12px rgba(255, 36, 66, 0.4);
@@ -664,13 +691,18 @@ const formattedDate = computed(() => {
 }
 
 .download-link {
+  background: none;
+  border: none;
+  padding: 4px 6px;
+  font-size: 12px;
+  font-weight: 500;
   cursor: pointer;
-  color: var(--primary, #ff2442);
-  transition: opacity 0.2s;
+  color: var(--primary);
+  transition: opacity var(--transition-fast);
 }
 
 .download-link:hover {
-  opacity: 0.7;
+  opacity: 0.75;
 }
 
 /* 状态徽章与发布链接 */
@@ -682,9 +714,9 @@ const formattedDate = computed(() => {
   border-radius: var(--radius-pill);
   font-size: 11px;
   font-weight: 500;
-  color: #059669;
-  background: rgba(16, 185, 129, 0.12);
-  border: 1px solid rgba(16, 185, 129, 0.28);
+  color: var(--color-success);
+  background: var(--color-success-bg);
+  border: 1px solid var(--color-success-border);
 }
 
 .pending-meta-badge {
@@ -695,49 +727,49 @@ const formattedDate = computed(() => {
   border-radius: var(--radius-pill);
   font-size: 11px;
   font-weight: 500;
-  color: #6366f1;
-  background: rgba(99, 102, 241, 0.12);
-  border: 1px solid rgba(99, 102, 241, 0.28);
+  color: var(--color-info);
+  background: var(--color-info-bg);
+  border: 1px solid var(--color-info-border);
 }
 
 .badge-dot {
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: #10b981;
+  background: var(--color-success);
 }
 
 .post-link-btn {
-  color: #059669 !important;
-  border-color: rgba(16, 185, 129, 0.3) !important;
+  color: var(--color-success) !important;
+  border-color: var(--color-success-border) !important;
   text-decoration: none;
 }
 
 .post-link-btn:hover {
-  background: rgba(16, 185, 129, 0.1) !important;
-  border-color: #10b981 !important;
+  background: var(--color-success-bg) !important;
+  border-color: var(--color-success) !important;
 }
 
 .publish-direct-btn {
-  background: linear-gradient(135deg, #ff2442 0%, #ff5277 100%);
-  color: #ffffff;
+  background: var(--primary);
+  color: var(--text-on-primary);
   border: none;
   font-weight: 600;
-  box-shadow: 0 4px 12px rgba(255, 36, 66, 0.35);
+  box-shadow: 0 4px 14px rgba(255, 36, 66, 0.28);
   display: inline-flex;
   align-items: center;
   gap: 6px;
   padding: 8px 16px;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-sm);
   cursor: pointer;
-  transition: all 0.2s;
+  transition: all var(--transition-fast);
   font-size: 13px;
 }
 
 .publish-direct-btn:hover {
-  background: linear-gradient(135deg, #e61e3b 0%, #ff3b65 100%);
-  box-shadow: 0 6px 16px rgba(255, 36, 66, 0.5);
-  transform: translateY(-1px);
+  background: var(--primary-hover);
+  box-shadow: 0 6px 20px rgba(255, 36, 66, 0.38);
+  transform: translateY(-1.5px);
 }
 
 /* 响应式 */

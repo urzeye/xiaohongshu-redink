@@ -172,7 +172,12 @@
           <div
             v-if="image.url"
             class="result-image-wrap"
+            role="button"
+            tabindex="0"
+            :aria-label="`预览第 ${image.index + 1} 页大图`"
             @click="openPreview(image.index)"
+            @keydown.enter="openPreview(image.index)"
+            @keydown.space.prevent="openPreview(image.index)"
           >
             <img
               :src="image.url"
@@ -268,10 +273,11 @@
           </div>
 
           <div class="result-image-footer">
-            <span class="footer-page-info">
-              <i>Page {{ image.index + 1 }}</i>
+            <span class="footer-page-info tabular-nums">
+              <i>第 {{ image.index + 1 }} 页</i>
             </span>
             <button
+              type="button"
               class="pill-download-btn"
               @click="downloadOne(image)"
               :disabled="!image.url"
@@ -294,7 +300,7 @@
     >
       <div class="preview-header-bar" @click.stop>
         <div class="preview-counter">
-          Page {{ (currentPreviewImage?.index ?? previewIndex) + 1 }} / {{ store.images.length }}
+          第 {{ (currentPreviewImage?.index ?? previewIndex) + 1 }} / {{ store.images.length }} 页
         </div>
         <div class="preview-actions">
           <button
@@ -387,7 +393,7 @@
       </button>
     </div>
 
-    <ContentDisplay />
+    <ContentDisplay :ready="hydratedReady" />
   </div>
 </template>
 
@@ -866,6 +872,7 @@ const errorText = ref("");
 const pollingActive = ref(false);
 const previewVisible = ref(false);
 const previewIndex = ref(0);
+const hydratedReady = ref(false);
 let stopPolling = false;
 
 const validImages = computed(() => {
@@ -905,7 +912,7 @@ const isGenerating = computed(
 );
 const progressPercent = computed(() => {
   if (store.progress.total <= 0) return 0;
-  return (store.progress.current / store.progress.total) * 100;
+  return Math.min(100, Math.max(0, (store.progress.current / store.progress.total) * 100));
 });
 const canPublish = computed(() => {
   if (isGenerating.value) return false;
@@ -1251,7 +1258,12 @@ async function pollImageJobUntilFinished(jobId: string): Promise<{
   taskId: string;
   status: "success" | "failed" | "cancelled";
 }> {
-  const seenSuccess = new Set<number>();
+  // 预填已完成索引，离开再切回结果页时绝不重复计数
+  const seenSuccess = new Set<number>(
+    store.images
+      .filter((img) => img.status === "done" && Boolean(img.url))
+      .map((img) => img.index),
+  );
   const seenFailed = new Set<number>();
   let finalTaskId = store.taskId || `task_${Date.now()}_job`;
   let consecutiveErrors = 0;
@@ -1355,9 +1367,11 @@ async function startPollingIfNeeded() {
 
 onMounted(async () => {
   stopPolling = false;
+  hydratedReady.value = false;
   const recordId = resolveRouteRecordId();
   if (recordId) {
     await hydrateFromHistoryRecord(recordId);
+    hydratedReady.value = true;
     return;
   }
 
@@ -1365,6 +1379,8 @@ onMounted(async () => {
     router.push("/redbook");
     return;
   }
+
+  hydratedReady.value = true;
 
   // 页面加载或从其他菜单切回时，若任务仍在生成中，自动恢复轮询
   if (store.imageJobId && (store.progress.status === "generating" || store.progress.status === "idle")) {

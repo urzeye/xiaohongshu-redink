@@ -40,10 +40,10 @@
         </div>
 
         <div class="banner-actions">
-          <button class="banner-btn" @click="openTemplateMarket">
+          <button type="button" class="banner-btn" @click="openTemplateMarket">
             切换模板
           </button>
-          <button class="banner-btn ghost" @click="clearTemplate">
+          <button type="button" class="banner-btn ghost" @click="clearTemplate">
             取消使用
           </button>
         </div>
@@ -66,31 +66,6 @@
         @imagesChange="handleImagesChange"
         @urlContentChange="handleUrlContentChange"
       />
-
-      <div class="prompt-config-card" v-if="false">
-        <div class="prompt-config-title">高级图片 Prompt（可选）</div>
-        <div class="prompt-config-desc">
-          可为当前创作设置额外提示词，后续图片生成、重试、重绘都会复用。
-        </div>
-        <div class="prompt-config-grid">
-          <div class="prompt-field">
-            <label>用户提示词（user_prompt）</label>
-            <textarea
-              v-model="userPrompt"
-              rows="3"
-              placeholder="例如：极简扁平风、柔和奶油色调、留白构图"
-            />
-          </div>
-          <div class="prompt-field">
-            <label>系统提示词（system_prompt）</label>
-            <textarea
-              v-model="systemPrompt"
-              rows="3"
-              placeholder="例如：统一 3:4 竖版、保持系列风格一致、避免复杂背景"
-            />
-          </div>
-        </div>
-      </div>
     </div>
 
     <!-- 版权信息 -->
@@ -135,17 +110,18 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, watch } from "vue";
+import { ref, onMounted, onBeforeUnmount, watch } from "vue";
 import { useRouter, useRoute } from "vue-router";
 import { useGeneratorStore } from "../stores/generator";
 import {
-  generateOutlineStream,
-  createHistory,
+  API_BASE_URL,
+  getAccessToken,
   getSearchStatus,
   getConfig,
   getTemplateDetail,
   type Config,
   type OutlineStreamFinishEvent,
+  type OutlineStreamParams,
   type Page,
   type ScrapeResult,
   type TemplateItem,
@@ -181,10 +157,10 @@ const urlContent = ref<ScrapeResult | null>(null);
 const appliedTemplate = ref<TemplateItem | null>(null);
 const pageCount = ref(5);
 const enableSearch = ref(true);
-const userPrompt = ref("");
-const systemPrompt = ref("");
 
 let templateRequestSeq = 0;
+let isComponentAlive = true;
+let outlineAbortController: AbortController | null = null;
 
 const SEARCH_PROVIDER_LABELS: Record<string, string> = {
   bing: "Bing (Local)",
@@ -359,30 +335,135 @@ function parsePagesFromRawOutline(rawOutline: string): Page[] {
 }
 
 /**
- * 异步落库大纲快照，不阻塞页面跳转。
+ * 支持 AbortController 的大纲流式生成请求（切走页面时自动中断底层 SSE 流）
  */
-async function persistOutlineHistory(
-  title: string,
-  raw: string,
-  pages: Page[],
-): Promise<void> {
-  try {
-    const historyResult = await createHistory(title, {
-      raw,
-      pages,
-    });
+async function streamOutlineWithAbort(
+  params: OutlineStreamParams,
+  signal: AbortSignal,
+): Promise<OutlineStreamFinishEvent> {
+  const { topic: reqTopic, images, sourceContent, templateRef, enableSearch: reqSearch, searchProvider: reqProvider } = params;
+  const token = getAccessToken();
+  const headers: Record<string, string> = token
+    ? { Authorization: `Bearer ${token}` }
+    : {};
 
-    if (historyResult.success && historyResult.record_id) {
-      store.setRecordId(historyResult.record_id);
+  let body: FormData | string;
+  if (images && images.length > 0) {
+    const formData = new FormData();
+    formData.append("topic", reqTopic);
+    formData.append("enable_search", String(!!reqSearch));
+    if (sourceContent) formData.append("source_content", sourceContent);
+    if (templateRef) formData.append("template_ref", JSON.stringify(templateRef));
+    if (reqProvider) formData.append("search_provider", reqProvider);
+    images.forEach((file) => formData.append("images", file));
+    body = formData;
+  } else {
+    headers["Content-Type"] = "application/json";
+    body = JSON.stringify({
+      topic: reqTopic,
+      enable_search: !!reqSearch,
+      source_content: sourceContent || undefined,
+      template_ref: templateRef || undefined,
+      search_provider: reqProvider || undefined,
+    });
+  }
+
+  const response = await fetch(`${API_BASE_URL}/outline/stream`, {
+    method: "POST",
+    headers,
+    body,
+    signal,
+  });
+
+  if (!response.ok) {
+    throw new Error(`HTTP error! status: ${response.status}`);
+  }
+
+  const reader = response.body?.getReader();
+  if (!reader) {
+    throw new Error("无法读取响应流");
+  }
+
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let currentEventType = "message";
+  let currentDataLines: string[] = [];
+  let finalResult: OutlineStreamFinishEvent | null = null;
+
+  const dispatchEvent = () => {
+    if (currentDataLines.length === 0) {
+      currentEventType = "message";
       return;
     }
+    const rawData = currentDataLines.join("\n").trim();
+    currentDataLines = [];
+    if (!rawData) {
+      currentEventType = "message";
+      return;
+    }
+    try {
+      const parsed = JSON.parse(rawData);
+      if (currentEventType === "finish") {
+        finalResult = parsed as OutlineStreamFinishEvent;
+      } else if (currentEventType === "error") {
+        finalResult = {
+          success: false,
+          error: parsed?.error || "生成大纲失败",
+        };
+      }
+    } catch (e) {
+      console.error("解析大纲 SSE 数据失败:", e);
+    } finally {
+      currentEventType = "message";
+    }
+  };
 
-    console.error("创建历史记录失败:", historyResult.error || "未知错误");
-    store.setRecordId(null);
-  } catch (err: any) {
-    console.error("创建历史记录异常:", err?.message || err);
-    store.setRecordId(null);
+  const consumeBuffer = (flushRemaining: boolean) => {
+    let newlineIndex = buffer.indexOf("\n");
+    while (newlineIndex >= 0) {
+      let line = buffer.slice(0, newlineIndex);
+      buffer = buffer.slice(newlineIndex + 1);
+      if (line.endsWith("\r")) line = line.slice(0, -1);
+
+      if (!line.trim()) {
+        dispatchEvent();
+      } else if (line.startsWith("event:")) {
+        currentEventType = line.slice(6).trim() || "message";
+      } else if (line.startsWith("data:")) {
+        currentDataLines.push(line.slice(5).trimStart());
+      }
+      newlineIndex = buffer.indexOf("\n");
+    }
+
+    if (flushRemaining) {
+      if (buffer.length > 0) {
+        let line = buffer;
+        buffer = "";
+        if (line.endsWith("\r")) line = line.slice(0, -1);
+        if (line.startsWith("event:")) {
+          currentEventType = line.slice(6).trim() || "message";
+        } else if (line.startsWith("data:")) {
+          currentDataLines.push(line.slice(5).trimStart());
+        }
+      }
+      dispatchEvent();
+    }
+  };
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (value) {
+      buffer += decoder.decode(value, { stream: true });
+      consumeBuffer(false);
+    }
+    if (done) {
+      buffer += decoder.decode();
+      consumeBuffer(true);
+      break;
+    }
   }
+
+  return finalResult || { success: false, error: "未收到大纲生成结果" };
 }
 
 /**
@@ -395,13 +476,11 @@ async function handleGenerate() {
 
   loading.value = true;
   error.value = "";
+  outlineAbortController?.abort();
+  const controller = new AbortController();
+  outlineAbortController = controller;
 
   try {
-    store.setImagePrompt({
-      userPrompt: userPrompt.value,
-      systemPrompt: systemPrompt.value,
-    });
-
     const imageFiles = uploadedImageFiles.value;
     const sourceContent = urlContent.value?.success
       ? urlContent.value.data?.content
@@ -419,28 +498,24 @@ async function handleGenerate() {
         }
       : undefined;
 
-    const result = await new Promise<OutlineStreamFinishEvent>(
-      (resolve, reject) => {
-        void generateOutlineStream(
-          {
-            topic: topicForOutline,
-            images: imageFiles.length > 0 ? imageFiles : undefined,
-            sourceContent,
-            templateRef,
-            enableSearch: enableSearch.value,
-            searchProvider:
-              enableSearch.value && searchProvider.value !== "auto"
-                ? searchProvider.value
-                : undefined,
-          },
-          () => {},
-          (event) => resolve(event),
-          (event) =>
-            resolve({ success: false, error: event.error || "生成大纲失败" }),
-          (streamError) => reject(streamError),
-        );
+    const result = await streamOutlineWithAbort(
+      {
+        topic: topicForOutline,
+        images: imageFiles.length > 0 ? imageFiles : undefined,
+        sourceContent,
+        templateRef,
+        enableSearch: enableSearch.value,
+        searchProvider:
+          enableSearch.value && searchProvider.value !== "auto"
+            ? searchProvider.value
+            : undefined,
       },
+      controller.signal,
     );
+
+    if (!isComponentAlive || controller.signal.aborted) {
+      return;
+    }
 
     const resolvedOutline = result.outline || "";
     const resolvedPages =
@@ -472,35 +547,42 @@ async function handleGenerate() {
       uploadedImageFiles.value = [];
       urlContent.value = null;
 
-      // 先进入大纲页，历史记录异步写入，避免被网络/数据库慢请求卡住跳转。
-      void router.push("/redbook/outline");
-      void persistOutlineHistory(rawTopic, resolvedOutline, resolvedPages);
+      // 启动 store 级互斥落库（OutlineView 将复用同一 Promise，彻底避免双写）
+      void store.ensureHistoryRecord(rawTopic, {
+        raw: resolvedOutline,
+        pages: resolvedPages,
+      });
+
+      // 仅在组件仍存活且停留在当前页时跳转，避免用户切走后被强行拉回
+      if (isComponentAlive && route.path === "/redbook") {
+        void router.push("/redbook/outline");
+      }
     } else {
       error.value = result.error || "生成大纲失败";
     }
   } catch (err: any) {
+    if (err?.name === "AbortError" || !isComponentAlive) {
+      return;
+    }
     error.value = err.message || "网络错误，请重试";
   } finally {
+    if (outlineAbortController === controller) {
+      outlineAbortController = null;
+    }
     loading.value = false;
   }
 }
 
 onMounted(() => {
+  isComponentAlive = true;
   checkSearchStatus();
-  userPrompt.value = store.imagePrompt.userPrompt || "";
-  systemPrompt.value = store.imagePrompt.systemPrompt || "";
 });
 
-watch(
-  [userPrompt, systemPrompt],
-  ([nextUserPrompt, nextSystemPrompt]) => {
-    store.setImagePrompt({
-      userPrompt: nextUserPrompt,
-      systemPrompt: nextSystemPrompt,
-    });
-  },
-  { immediate: true },
-);
+onBeforeUnmount(() => {
+  isComponentAlive = false;
+  outlineAbortController?.abort();
+  outlineAbortController = null;
+});
 
 watch(
   () => route.query.template_id,
@@ -608,11 +690,7 @@ watch(
   padding: 14px 16px;
   border: 1px solid var(--primary);
   border-radius: var(--radius-md);
-  background: linear-gradient(
-    90deg,
-    var(--primary-light),
-    rgba(56, 189, 248, 0.08)
-  );
+  background: var(--primary-fade);
 }
 
 .banner-left {
@@ -630,7 +708,7 @@ watch(
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  background: rgba(0, 255, 136, 0.08);
+  background: var(--primary-light);
 }
 
 .banner-title {
@@ -653,7 +731,7 @@ watch(
 .banner-btn {
   border: 1px solid var(--primary);
   background: var(--primary);
-  color: var(--text-inverse);
+  color: var(--text-on-primary);
   padding: 8px 12px;
   border-radius: var(--radius-sm);
   font-size: 12px;

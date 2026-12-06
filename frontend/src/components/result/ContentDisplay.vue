@@ -323,16 +323,17 @@
           </button>
         </div>
         <div class="tags-list">
-          <span
+          <button
             v-for="(tag, index) in content.tags"
             :key="index"
+            type="button"
             class="tag-item"
             :title="`点击复制 #${String(tag).replace(/^#+/, '')}`"
             @click="copyTag(tag, index)"
             :class="{ copied: copiedTagIndex === index }"
           >
             #{{ String(tag).replace(/^#+/, "") }}
-          </span>
+          </button>
         </div>
       </div>
 
@@ -362,19 +363,37 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted } from "vue";
+import { ref, computed, watch } from "vue";
 import { useGeneratorStore } from "../../stores/generator";
 import { generateContent, updateHistory } from "../../api";
 import { useMessage } from "naive-ui";
 
+const props = withDefaults(
+  defineProps<{
+    ready?: boolean;
+  }>(),
+  {
+    ready: true,
+  },
+);
+
 const store = useGeneratorStore();
 const message = useMessage();
 
-onMounted(() => {
-  if (store.content.status === "idle") {
-    handleGenerate();
-  }
-});
+watch(
+  () => props.ready,
+  (isReady) => {
+    if (
+      isReady &&
+      store.content.status === "idle" &&
+      store.topic.trim().length > 0 &&
+      store.outline.raw.trim().length > 0
+    ) {
+      void handleGenerate();
+    }
+  },
+  { immediate: true },
+);
 
 const loading = ref(false);
 const copiedTitles = ref(false);

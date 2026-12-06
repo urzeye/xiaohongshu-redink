@@ -4,7 +4,12 @@
     <!-- 封面区域 -->
     <div
       class="card-cover"
+      role="button"
+      tabindex="0"
+      :aria-label="`预览 ${displayTitle}`"
       @click="$emit('preview', record.id)"
+      @keydown.enter="$emit('preview', record.id)"
+      @keydown.space.prevent="$emit('preview', record.id)"
     >
       <img
         v-if="thumbnailUrl"
@@ -26,6 +31,7 @@
         <!-- 核心动作：一键发布 / 再次发布 -->
         <button
           v-if="canPublish"
+          type="button"
           class="overlay-btn overlay-btn-primary"
           @click.stop="$emit('publish', record.id)"
         >
@@ -46,6 +52,7 @@
 
         <!-- 次级动作：快速预览 -->
         <button
+          type="button"
           class="overlay-btn"
           @click.stop="$emit('preview', record.id)"
         >
@@ -67,6 +74,7 @@
         <!-- 细粒度操作行：编辑文案 / 成片视图 -->
         <div class="overlay-sub-row">
           <button
+            type="button"
             class="overlay-sub-btn"
             @click.stop="$emit('edit', record.id)"
           >
@@ -74,6 +82,7 @@
           </button>
           <button
             v-if="record.recordType !== 'concept'"
+            type="button"
             class="overlay-sub-btn"
             @click.stop="$emit('result', record.id)"
           >
@@ -141,8 +150,10 @@
         >
           <template #trigger>
             <button
+              type="button"
               class="more-btn"
               title="删除记录"
+              aria-label="删除记录"
               @click.stop
             >
               <svg
@@ -163,6 +174,32 @@
           确定删除「{{ record.title }}」吗？
         </n-popconfirm>
       </div>
+
+      <!-- 触屏设备可见快捷操作栏 -->
+      <div class="touch-actions-bar">
+        <button
+          type="button"
+          class="touch-action-btn"
+          @click.stop="$emit('preview', record.id)"
+        >
+          预览
+        </button>
+        <button
+          type="button"
+          class="touch-action-btn"
+          @click.stop="$emit('edit', record.id)"
+        >
+          {{ record.recordType === "concept" ? "详情" : "编辑" }}
+        </button>
+        <button
+          v-if="canPublish"
+          type="button"
+          class="touch-action-btn primary"
+          @click.stop="$emit('publish', record.id)"
+        >
+          {{ record.is_published ? "再发" : "发布" }}
+        </button>
+      </div>
     </div>
   </div>
 </template>
@@ -179,7 +216,7 @@ import { getImageUrl, getBackendBaseUrl, withAccessToken } from "../../api";
  * 支持一键发布、快速预览、编辑文案、成片查看、删除等操作
  */
 
-interface Record {
+interface GalleryRecord {
   id: string;
   title: string;
   status: "draft" | "completed" | "generating" | "error" | "in_progress" | string;
@@ -196,7 +233,7 @@ interface Record {
 }
 
 const props = defineProps<{
-  record: Record;
+  record: GalleryRecord;
 }>();
 
 defineEmits<{
@@ -204,7 +241,7 @@ defineEmits<{
   (e: "edit", id: string): void;
   (e: "result", id: string): void;
   (e: "publish", id: string): void;
-  (e: "delete", record: Record): void;
+  (e: "delete", record: GalleryRecord): void;
 }>();
 
 const isPublished = computed(() => {
@@ -264,13 +301,24 @@ const publishedAccountTooltip = computed(() => {
 const thumbFailed = ref(false);
 
 const thumbnailUrl = computed(() => {
-  if (!props.record.thumbnail || !props.record.task_id) return "";
+  if (!props.record.thumbnail) return "";
 
   if (props.record.recordType === "concept") {
-    return withAccessToken(
-      `${getBackendBaseUrl()}/output/concepts/${props.record.task_id}/${props.record.thumbnail}`
-    );
+    const rawThumb = String(props.record.thumbnail).trim();
+    if (!rawThumb) return "";
+    if (/^https?:\/\//i.test(rawThumb)) {
+      return withAccessToken(rawThumb);
+    }
+    const normalized = rawThumb.replace(/^\/+/, "");
+    const resolvedPath = normalized.startsWith("output/")
+      ? `/${normalized}`
+      : props.record.task_id
+        ? `/output/concepts/${props.record.task_id}/${normalized}`
+        : `/${normalized}`;
+    return withAccessToken(`${getBackendBaseUrl()}${resolvedPath}`);
   }
+
+  if (!props.record.task_id) return "";
   return getImageUrl(
     props.record.task_id,
     props.record.thumbnail,
@@ -326,16 +374,15 @@ const displayTitle = computed(() => {
   overflow: hidden;
   border: 1px solid var(--border-color);
   transition:
-    transform 0.2s cubic-bezier(0.4, 0, 0.2, 1),
-    box-shadow 0.2s cubic-bezier(0.4, 0, 0.2, 1),
-    border-color 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+    transform var(--transition-base),
+    box-shadow var(--transition-base),
+    border-color var(--transition-base);
   position: relative;
-  will-change: transform;
   contain: layout style paint;
 }
 
 .gallery-card:hover {
-  transform: translateY(-4px) translateZ(0);
+  transform: translateY(-4px);
   box-shadow: var(--shadow-md);
   border-color: var(--border-hover);
 }
@@ -353,13 +400,12 @@ const displayTitle = computed(() => {
   width: 100%;
   height: 100%;
   object-fit: cover;
-  transition: transform 0.4s cubic-bezier(0.4, 0, 0.2, 1);
-  will-change: transform;
+  transition: transform var(--transition-slow);
   backface-visibility: hidden;
 }
 
 .gallery-card:hover .card-cover img {
-  transform: scale(1.05) translateZ(0);
+  transform: scale(1.05);
 }
 
 /* 封面占位符 */
@@ -386,15 +432,15 @@ const displayTitle = computed(() => {
   justify-content: center;
   gap: 10px;
   opacity: 0;
-  transition: opacity 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+  transition: opacity var(--transition-fast);
   backdrop-filter: blur(4px);
   -webkit-backdrop-filter: blur(4px);
   pointer-events: none;
-  will-change: opacity;
   padding: 16px;
 }
 
-.gallery-card:hover .card-overlay {
+.gallery-card:hover .card-overlay,
+.gallery-card:focus-within .card-overlay {
   opacity: 1;
   pointer-events: auto;
 }
@@ -406,22 +452,22 @@ const displayTitle = computed(() => {
   justify-content: center;
   gap: 6px;
   width: 140px;
+  min-height: 36px;
   padding: 8px 16px;
   border-radius: var(--radius-pill);
   border: 1px solid rgba(255, 255, 255, 0.4);
   background: rgba(0, 0, 0, 0.55);
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
-  color: #ffffff;
+  color: var(--text-on-primary);
   font-size: 13px;
   font-weight: 500;
   cursor: pointer;
   transition:
-    background-color 0.2s,
-    border-color 0.2s,
-    transform 0.15s,
-    box-shadow 0.2s;
-  will-change: transform;
+    background-color var(--transition-fast),
+    border-color var(--transition-fast),
+    transform var(--transition-fast),
+    box-shadow var(--transition-fast);
 }
 
 .overlay-btn:hover {
@@ -431,17 +477,17 @@ const displayTitle = computed(() => {
 }
 
 .overlay-btn-primary {
-  background: linear-gradient(135deg, #ff2442 0%, #ff5277 100%);
-  border-color: #ff2442;
-  color: #ffffff;
+  background: var(--primary);
+  border-color: var(--primary);
+  color: var(--text-on-primary);
   font-weight: 600;
-  box-shadow: 0 4px 14px rgba(255, 36, 66, 0.45);
+  box-shadow: 0 4px 14px rgba(255, 36, 66, 0.35);
 }
 
 .overlay-btn-primary:hover {
-  background: linear-gradient(135deg, #e61e3b 0%, #ff3b65 100%);
-  border-color: #ff2442;
-  box-shadow: 0 6px 18px rgba(255, 36, 66, 0.6);
+  background: var(--primary-hover);
+  border-color: var(--primary-hover);
+  box-shadow: 0 6px 18px rgba(255, 36, 66, 0.45);
   transform: translateY(-2px);
 }
 
@@ -640,11 +686,13 @@ const displayTitle = computed(() => {
   border: none;
   color: var(--text-secondary);
   cursor: pointer;
+  min-width: 32px;
+  min-height: 32px;
   padding: 6px;
   border-radius: var(--radius-xs);
   transition:
-    background-color 0.2s,
-    color 0.2s;
+    background-color var(--transition-fast),
+    color var(--transition-fast);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -654,5 +702,39 @@ const displayTitle = computed(() => {
 .more-btn:hover {
   background: var(--color-error-bg);
   color: var(--color-error);
+}
+
+/* 触屏设备专用底部快捷操作栏（桌面端隐藏，触屏常显） */
+.touch-actions-bar {
+  display: none;
+  gap: 8px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-color);
+}
+
+.touch-action-btn {
+  flex: 1;
+  min-height: 32px;
+  padding: 4px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-color);
+  background: var(--bg-elevated);
+  color: var(--text-main);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.touch-action-btn.primary {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: var(--text-on-primary);
+}
+
+@media (hover: none), (pointer: coarse) {
+  .touch-actions-bar {
+    display: flex;
+  }
 }
 </style>

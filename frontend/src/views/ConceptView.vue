@@ -70,25 +70,28 @@
 
       <div class="form-group">
         <label>视觉风格</label>
-        <div class="style-selector">
-          <div
+        <div class="style-selector" role="radiogroup" aria-label="视觉风格">
+          <button
             v-for="style in visualStyles"
             :key="style.id"
+            type="button"
             class="style-option"
             :class="{ selected: selectedStyle === style.id }"
+            :aria-pressed="selectedStyle === style.id"
             @click="selectedStyle = style.id"
           >
-            <div
+            <span
               class="style-preview"
               :style="{ background: style.colors?.primary || '#2F3337' }"
-            ></div>
+            ></span>
             <span class="style-name">{{ style.name }}</span>
-          </div>
+          </button>
         </div>
       </div>
 
       <div class="form-actions">
         <button
+          type="button"
           class="btn btn-primary btn-lg"
           @click="startPipeline"
           :disabled="!articleText.trim() || isRunning"
@@ -104,46 +107,57 @@
 
     <!-- Step 1: Analyze Results -->
     <div
-      v-else-if="currentStep === 1 && analyzeResult"
+      v-else-if="currentStep === 1"
       class="card"
     >
       <h3 class="card-title">
-        <span class="step-badge">Step 1</span>
+        <span class="step-badge">步骤 1</span>
         概念分析结果
       </h3>
 
-      <div class="result-section">
-        <h4>文章主题</h4>
-        <p class="main-theme">{{ analyzeResult.main_theme }}</p>
-      </div>
+      <template v-if="analyzeResult">
+        <div v-if="analyzeResult.main_theme" class="result-section">
+          <h4>文章主题</h4>
+          <p class="main-theme">{{ analyzeResult.main_theme }}</p>
+        </div>
 
-      <div class="result-section">
-        <h4>核心概念 ({{ analyzeResult.key_concepts?.length || 0 }})</h4>
-        <div class="concept-list">
-          <div
-            v-for="concept in analyzeResult.key_concepts"
-            :key="concept.id"
-            class="concept-card"
-          >
-            <div class="concept-header">
-              <span class="concept-name">{{
-                concept.name_cn || concept.name
-              }}</span>
-              <span class="viz-type">{{ concept.visualization_type }}</span>
-            </div>
-            <p class="concept-desc">{{ concept.description }}</p>
-            <p
-              class="concept-quote"
-              v-if="concept.key_quote"
+        <div v-if="analyzeResult.key_concepts?.length" class="result-section">
+          <h4>核心概念 (<span class="tabular-nums">{{ analyzeResult.key_concepts.length }}</span>)</h4>
+          <div class="concept-list">
+            <div
+              v-for="concept in analyzeResult.key_concepts"
+              :key="concept.id || concept.name"
+              class="concept-card"
             >
-              "{{ truncate(concept.key_quote, 100) }}"
-            </p>
+              <div class="concept-header">
+                <span class="concept-name">{{
+                  concept.name_cn || concept.name
+                }}</span>
+                <span class="viz-type">{{ concept.visualization_type }}</span>
+              </div>
+              <p class="concept-desc">{{ concept.description }}</p>
+              <p
+                class="concept-quote"
+                v-if="concept.key_quote"
+              >
+                "{{ truncate(concept.key_quote, 100) }}"
+              </p>
+            </div>
           </div>
         </div>
+        <div v-else-if="analyzeResult.concept_count" class="step-summary-box">
+          已从文章中提取 <strong class="tabular-nums">{{ analyzeResult.concept_count }}</strong> 个核心概念，正在进入理论框架映射阶段...
+        </div>
+      </template>
+
+      <div v-else class="step-loading-state">
+        <div class="spinner"></div>
+        <div class="step-loading-title">正在深度剖析文章结构与核心概念...</div>
+        <div class="step-loading-desc">预计耗时 10~20 秒，请稍候</div>
       </div>
 
       <div
-        v-if="isRunning"
+        v-if="isRunning && analyzeResult"
         class="processing-indicator"
       >
         <div class="spinner"></div>
@@ -153,39 +167,50 @@
 
     <!-- Step 2: Map Results -->
     <div
-      v-else-if="currentStep === 2 && mapResult"
+      v-else-if="currentStep === 2"
       class="card"
     >
       <h3 class="card-title">
-        <span class="step-badge">Step 2</span>
+        <span class="step-badge">步骤 2</span>
         理论框架映射
       </h3>
 
-      <div class="mapping-list">
-        <div
-          v-for="mapping in mapResult.mappings"
-          :key="mapping.concept_id"
-          class="mapping-card"
-        >
-          <div class="mapping-header">
-            <span class="new-title">{{ mapping.new_title }}</span>
-            <span class="framework-badge">{{ mapping.framework_name }}</span>
-          </div>
-          <p class="mapping-insight">{{ mapping.insight }}</p>
-          <div class="mapping-meta">
-            <span
-              v-if="mapping.recommended_chart"
-              class="chart-type"
-            >
-              📊 {{ mapping.recommended_chart }}
-            </span>
-            <span class="visual-metaphor">{{ mapping.visual_metaphor }}</span>
+      <template v-if="mapResult">
+        <div v-if="mapResult.mappings?.length" class="mapping-list">
+          <div
+            v-for="mapping in mapResult.mappings"
+            :key="mapping.concept_id || mapping.new_title"
+            class="mapping-card"
+          >
+            <div class="mapping-header">
+              <span class="new-title">{{ mapping.new_title }}</span>
+              <span class="framework-badge">{{ mapping.framework_name }}</span>
+            </div>
+            <p class="mapping-insight">{{ mapping.insight }}</p>
+            <div class="mapping-meta">
+              <span
+                v-if="mapping.recommended_chart"
+                class="chart-type"
+              >
+                图表类型：{{ mapping.recommended_chart }}
+              </span>
+              <span class="visual-metaphor">{{ mapping.visual_metaphor }}</span>
+            </div>
           </div>
         </div>
+        <div v-else class="step-summary-box">
+          已完成 <strong class="tabular-nums">{{ mapResult.mapping_count || 0 }}</strong> 项理论框架映射，正在准备可视化设计方案...
+        </div>
+      </template>
+
+      <div v-else class="step-loading-state">
+        <div class="spinner"></div>
+        <div class="step-loading-title">正在匹配内置知识库理论框架与视觉隐喻...</div>
+        <div class="step-loading-desc">结合 34+ 经典分析模型进行结构映射</div>
       </div>
 
       <div
-        v-if="isRunning"
+        v-if="isRunning && mapResult"
         class="processing-indicator"
       >
         <div class="spinner"></div>
@@ -195,44 +220,55 @@
 
     <!-- Step 3: Design Results -->
     <div
-      v-else-if="currentStep === 3 && designResult"
+      v-else-if="currentStep === 3"
       class="card"
     >
       <h3 class="card-title">
-        <span class="step-badge">Step 3</span>
+        <span class="step-badge">步骤 3</span>
         可视化设计
       </h3>
 
-      <div class="design-list">
-        <div
-          v-for="design in designResult.designs"
-          :key="design.concept_id"
-          class="design-card"
-        >
-          <div class="design-header">
-            <span class="design-title">{{ design.title }}</span>
-            <span class="chart-badge">{{ design.chart_type }}</span>
-          </div>
-          <div class="design-visual">
-            <div class="visual-elements">
-              <span
-                v-for="elem in design.visual_elements?.slice(0, 4)"
-                :key="elem"
-                class="element-tag"
-              >
-                {{ elem }}
-              </span>
+      <template v-if="designResult">
+        <div v-if="designResult.designs?.length" class="design-list">
+          <div
+            v-for="design in designResult.designs"
+            :key="design.concept_id || design.title"
+            class="design-card"
+          >
+            <div class="design-header">
+              <span class="design-title">{{ design.title }}</span>
+              <span class="chart-badge">{{ design.chart_type }}</span>
             </div>
+            <div class="design-visual">
+              <div class="visual-elements">
+                <span
+                  v-for="elem in design.visual_elements?.slice(0, 4)"
+                  :key="elem"
+                  class="element-tag"
+                >
+                  {{ elem }}
+                </span>
+              </div>
+            </div>
+            <details class="prompt-preview">
+              <summary>查看图像提示词</summary>
+              <pre>{{ truncate(design.image_prompt, 300) }}</pre>
+            </details>
           </div>
-          <details class="prompt-preview">
-            <summary>查看图像提示词</summary>
-            <pre>{{ truncate(design.image_prompt, 300) }}</pre>
-          </details>
         </div>
+        <div v-else class="step-summary-box">
+          已完成 <strong class="tabular-nums">{{ designResult.design_count || 0 }}</strong> 份可视化设计蓝图，即将开始批量生成图像...
+        </div>
+      </template>
+
+      <div v-else class="step-loading-state">
+        <div class="spinner"></div>
+        <div class="step-loading-title">正在构思版式构图与视觉提示词...</div>
+        <div class="step-loading-desc">按所选视觉风格编排图表元素与信息层级</div>
       </div>
 
       <div
-        v-if="isRunning"
+        v-if="isRunning && designResult"
         class="processing-indicator"
       >
         <div class="spinner"></div>
@@ -246,7 +282,7 @@
       class="card"
     >
       <h3 class="card-title">
-        <span class="step-badge">Step 4</span>
+        <span class="step-badge">步骤 4</span>
         生成结果
       </h3>
 
@@ -256,7 +292,7 @@
       >
         <div class="progress-info">
           <span>生成进度</span>
-          <span class="progress-text"
+          <span class="progress-text tabular-nums"
             >{{ generateProgress.current }} / {{ generateProgress.total }}</span
           >
         </div>
@@ -268,7 +304,13 @@
         </div>
       </div>
 
-      <div class="image-grid">
+      <div v-if="generatedImages.length === 0 && isRunning" class="step-loading-state">
+        <div class="spinner"></div>
+        <div class="step-loading-title">正在初始化图像渲染队列...</div>
+        <div class="step-loading-desc">即将按顺序输出高分辨率概念图</div>
+      </div>
+
+      <div v-else class="image-grid">
         <div
           v-for="image in generatedImages"
           :key="image.index"
@@ -277,7 +319,12 @@
           <div
             v-if="image.url && image.success"
             class="image-preview"
+            role="button"
+            tabindex="0"
+            :aria-label="`预览 ${image.title || '图 ' + image.index}`"
             @click="openPreview(image)"
+            @keydown.enter="openPreview(image)"
+            @keydown.space.prevent="openPreview(image)"
           >
             <img
               :src="image.url"
@@ -497,8 +544,17 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted } from "vue";
-import { getKnowledgeVisualStyles, getAccessToken, withAccessToken } from "../api";
+import { ref, computed, onMounted, onUnmounted } from "vue";
+import {
+  getKnowledgeVisualStyles,
+  getConceptHistory,
+  getAccessToken,
+  withAccessToken,
+} from "../api";
+
+const CONCEPT_CACHE_KEY = "redink_concept_pipeline_state";
+let pipelineAbortController: AbortController | null = null;
+const currentRecordId = ref<string | null>(null);
 
 // State
 const articleText = ref("");
@@ -565,13 +621,76 @@ const truncate = (text: string, maxLen: number) => {
   return text.length > maxLen ? text.slice(0, maxLen) + "..." : text;
 };
 
+function saveConceptCache() {
+  try {
+    sessionStorage.setItem(
+      CONCEPT_CACHE_KEY,
+      JSON.stringify({
+        articleText: articleText.value,
+        selectedStyle: selectedStyle.value,
+        currentStep: currentStep.value,
+        isComplete: isComplete.value,
+        analyzeResult: analyzeResult.value,
+        mapResult: mapResult.value,
+        designResult: designResult.value,
+        generatedImages: generatedImages.value,
+        generateProgress: generateProgress.value,
+        recordId: currentRecordId.value,
+      }),
+    );
+  } catch {
+    // 忽略 sessionStorage 写满错误
+  }
+}
+
+function restoreConceptCache() {
+  try {
+    const raw = sessionStorage.getItem(CONCEPT_CACHE_KEY);
+    if (!raw) return;
+    const saved = JSON.parse(raw);
+    if (typeof saved.articleText === "string") articleText.value = saved.articleText;
+    if (typeof saved.selectedStyle === "string") selectedStyle.value = saved.selectedStyle;
+    if (typeof saved.currentStep === "number") currentStep.value = saved.currentStep;
+    if (typeof saved.isComplete === "boolean") isComplete.value = saved.isComplete;
+    if (saved.analyzeResult) analyzeResult.value = saved.analyzeResult;
+    if (saved.mapResult) mapResult.value = saved.mapResult;
+    if (saved.designResult) designResult.value = saved.designResult;
+    if (Array.isArray(saved.generatedImages)) generatedImages.value = saved.generatedImages;
+    if (saved.generateProgress) generateProgress.value = saved.generateProgress;
+    if (typeof saved.recordId === "string") currentRecordId.value = saved.recordId;
+  } catch {
+    // 忽略解析异常
+  }
+}
+
+async function syncPipelineDetailFromHistory() {
+  if (!currentRecordId.value) return;
+  try {
+    const res = await getConceptHistory(currentRecordId.value);
+    if (res.success && res.data?.pipeline_data) {
+      const pd = res.data.pipeline_data;
+      if (pd.analyze) analyzeResult.value = pd.analyze;
+      if (pd.map) mapResult.value = pd.map;
+      if (pd.design) designResult.value = pd.design;
+      saveConceptCache();
+    }
+  } catch {
+    // 静默兜底
+  }
+}
+
 const startPipeline = async () => {
   if (!articleText.value.trim()) return;
+
+  pipelineAbortController?.abort();
+  const controller = new AbortController();
+  pipelineAbortController = controller;
 
   isRunning.value = true;
   errorMessage.value = "";
   isComplete.value = false;
   currentStep.value = 1;
+  currentRecordId.value = null;
 
   // Reset results
   analyzeResult.value = null;
@@ -579,6 +698,8 @@ const startPipeline = async () => {
   designResult.value = null;
   generatedImages.value = [];
   generateProgress.value = { current: 0, total: 0, success: 0 };
+  steps.value.forEach((s) => (s.error = false));
+  saveConceptCache();
 
   try {
     const token = getAccessToken();
@@ -597,23 +718,24 @@ const startPipeline = async () => {
         style: selectedStyle.value,
         config: { max_concepts: 8 },
       }),
+      signal: controller.signal,
     });
 
     if (!response.ok) {
-      let errorMessage = `请求失败 (${response.status})`;
+      let errMsg = `请求失败 (${response.status})`;
       try {
         const payload = await response.json();
-        errorMessage = payload?.error || errorMessage;
+        errMsg = payload?.error || errMsg;
       } catch {
         // ignore non-json error body
       }
-      throw new Error(errorMessage);
+      throw new Error(errMsg);
     }
 
     const reader = response.body?.getReader();
     const decoder = new TextDecoder();
 
-    if (!reader) throw new Error("Stream not available");
+    if (!reader) throw new Error("无法读取响应流");
 
     let buffer = "";
 
@@ -630,27 +752,37 @@ const startPipeline = async () => {
           try {
             const data = JSON.parse(line.slice(6));
             handlePipelineEvent(data);
-          } catch (e) {
+          } catch {
             // Skip malformed JSON
           }
         }
       }
     }
   } catch (e: any) {
+    if (e?.name === "AbortError") {
+      return;
+    }
     console.error("Pipeline error:", e);
     errorMessage.value = e.message || "流水线执行失败";
-    steps.value[currentStep.value].error = true;
+    if (steps.value[currentStep.value]) {
+      steps.value[currentStep.value].error = true;
+    }
   } finally {
+    if (pipelineAbortController === controller) {
+      pipelineAbortController = null;
+    }
     isRunning.value = false;
+    saveConceptCache();
   }
 };
 
 const handlePipelineEvent = (event: any) => {
-  console.log("Pipeline event:", event);
+  if (event?.metadata?.record_id) {
+    currentRecordId.value = event.metadata.record_id;
+  }
 
   switch (event.event) {
     case "start":
-      // Pipeline started
       break;
 
     case "step_start":
@@ -658,17 +790,42 @@ const handlePipelineEvent = (event: any) => {
       else if (event.skill === "concept_map") currentStep.value = 2;
       else if (event.skill === "concept_design") currentStep.value = 3;
       else if (event.skill === "concept_generate") currentStep.value = 4;
+      saveConceptCache();
       break;
 
     case "step_complete":
       if (event.skill === "concept_analyze") {
-        // Fetch full analyze result
-        analyzeResult.value = event.result?.main_theme ? event.result : null;
+        const res = event.result || {};
+        analyzeResult.value = {
+          main_theme: res.main_theme || analyzeResult.value?.main_theme || "",
+          key_concepts: Array.isArray(res.key_concepts)
+            ? res.key_concepts
+            : Array.isArray(res.concepts)
+              ? res.concepts
+              : analyzeResult.value?.key_concepts || [],
+          concept_count: res.concept_count ?? res.key_concepts?.length ?? 0,
+        };
+        void syncPipelineDetailFromHistory();
       } else if (event.skill === "concept_map") {
-        // mapResult set via accumulated data
+        const res = event.result || {};
+        mapResult.value = {
+          mappings: Array.isArray(res.mappings)
+            ? res.mappings
+            : mapResult.value?.mappings || [],
+          mapping_count: res.mapping_count ?? res.mappings?.length ?? 0,
+        };
+        void syncPipelineDetailFromHistory();
       } else if (event.skill === "concept_design") {
-        // designResult set via accumulated data
+        const res = event.result || {};
+        designResult.value = {
+          designs: Array.isArray(res.designs)
+            ? res.designs
+            : designResult.value?.designs || [],
+          design_count: res.design_count ?? res.designs?.length ?? 0,
+        };
+        void syncPipelineDetailFromHistory();
       }
+      saveConceptCache();
       break;
 
     case "generate_start":
@@ -682,6 +839,7 @@ const handlePipelineEvent = (event: any) => {
           error: null,
         }),
       );
+      saveConceptCache();
       break;
 
     case "generate_progress":
@@ -699,18 +857,23 @@ const handlePipelineEvent = (event: any) => {
         const idx = event.result.index - 1;
         generateProgress.value.current = event.result.index;
         if (generatedImages.value[idx]) {
+          const rawOut = String(event.result.output_path || event.result.url || "").trim();
+          const normalizedUrl = rawOut
+            ? rawOut.startsWith("http") || rawOut.startsWith("/")
+              ? withAccessToken(rawOut)
+              : withAccessToken(`/${rawOut}`)
+            : "";
           generatedImages.value[idx] = {
             ...generatedImages.value[idx],
             ...event.result,
             status: event.result.success ? "done" : "error",
-            url: event.result.output_path
-              ? withAccessToken(`/${event.result.output_path}`)
-              : withAccessToken(event.result.url || ""),
+            url: normalizedUrl,
           };
-          if (event.result.success) {
-            generateProgress.value.success++;
-          }
+          generateProgress.value.success = generatedImages.value.filter(
+            (img) => img.status === "done",
+          ).length;
         }
+        saveConceptCache();
       }
       break;
 
@@ -718,39 +881,53 @@ const handlePipelineEvent = (event: any) => {
       generateProgress.value.current =
         event.result?.total || generateProgress.value.total;
       generateProgress.value.success = event.result?.success_count || 0;
+      saveConceptCache();
       break;
 
     case "complete":
       isComplete.value = true;
-      // Update results from final output
       if (event.result) {
         analyzeResult.value = {
           main_theme: event.result.main_theme,
-          key_concepts: event.result.concepts,
+          key_concepts: event.result.concepts || [],
+          concept_count: event.result.concepts?.length || 0,
         };
-        mapResult.value = { mappings: event.result.mappings };
-        designResult.value = { designs: event.result.designs };
+        mapResult.value = {
+          mappings: event.result.mappings || [],
+          mapping_count: event.result.mappings?.length || 0,
+        };
+        designResult.value = {
+          designs: event.result.designs || [],
+          design_count: event.result.designs?.length || 0,
+        };
       }
+      saveConceptCache();
       break;
 
     case "error":
     case "step_error":
       errorMessage.value = event.error || "处理失败";
-      steps.value[currentStep.value].error = true;
+      if (steps.value[currentStep.value]) {
+        steps.value[currentStep.value].error = true;
+      }
       break;
   }
 };
 
 const resetAndStartNew = () => {
+  pipelineAbortController?.abort();
+  pipelineAbortController = null;
   currentStep.value = 0;
   isComplete.value = false;
   errorMessage.value = "";
+  currentRecordId.value = null;
   analyzeResult.value = null;
   mapResult.value = null;
   designResult.value = null;
   generatedImages.value = [];
   generateProgress.value = { current: 0, total: 0, success: 0 };
   steps.value.forEach((s) => (s.error = false));
+  sessionStorage.removeItem(CONCEPT_CACHE_KEY);
 };
 
 // Image preview methods
@@ -794,8 +971,24 @@ const downloadImage = (image: any) => {
   link.click();
 };
 
+const onPreviewKeydown = (event: KeyboardEvent) => {
+  if (!previewImage.value) return;
+  if (event.key === "Escape") closePreview();
+  else if (event.key === "ArrowLeft") navigatePreview(-1);
+  else if (event.key === "ArrowRight") navigatePreview(1);
+};
+
 onMounted(() => {
   fetchVisualStyles();
+  restoreConceptCache();
+  window.addEventListener("keydown", onPreviewKeydown);
+});
+
+onUnmounted(() => {
+  pipelineAbortController?.abort();
+  pipelineAbortController = null;
+  document.body.style.overflow = "";
+  window.removeEventListener("keydown", onPreviewKeydown);
 });
 </script>
 
@@ -1228,6 +1421,43 @@ onMounted(() => {
 
 .progress-text {
   font-weight: 600;
+  color: var(--primary);
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+}
+
+.step-loading-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 40px 20px;
+  text-align: center;
+}
+
+.step-loading-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text-main);
+}
+
+.step-loading-desc {
+  font-size: 13px;
+  color: var(--text-sub);
+}
+
+.step-summary-box {
+  padding: 16px 20px;
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-color);
+  font-size: 14px;
+  color: var(--text-sub);
+  line-height: 1.6;
+}
+
+.step-summary-box strong {
   color: var(--primary);
 }
 

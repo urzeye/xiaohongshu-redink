@@ -42,28 +42,37 @@
     </div>
 
     <!-- Tabs -->
-    <div class="tabs-container">
-      <div
+    <div class="tabs-container" role="tablist">
+      <button
+        type="button"
+        role="tab"
+        :aria-selected="currentTab === 'all'"
         class="tab-item"
         :class="{ active: currentTab === 'all' }"
         @click="switchTab('all')"
       >
         全部
-      </div>
-      <div
+      </button>
+      <button
+        type="button"
+        role="tab"
+        :aria-selected="currentTab === 'completed'"
         class="tab-item"
         :class="{ active: currentTab === 'completed' }"
         @click="switchTab('completed')"
       >
         已完成
-      </div>
-      <div
+      </button>
+      <button
+        type="button"
+        role="tab"
+        :aria-selected="currentTab === 'error'"
         class="tab-item"
         :class="{ active: currentTab === 'error' }"
         @click="switchTab('error')"
       >
         失败
-      </div>
+      </button>
     </div>
 
     <!-- Loading -->
@@ -133,12 +142,17 @@
         v-for="record in records"
         :key="record.id"
         class="record-card"
+        role="button"
+        tabindex="0"
+        :aria-label="`查看概念图 ${record.title}`"
         @click="viewRecord(record)"
+        @keydown.enter="viewRecord(record)"
+        @keydown.space.prevent="viewRecord(record)"
       >
         <div class="card-thumbnail">
           <img
             v-if="record.thumbnail"
-            :src="`/${record.thumbnail}`"
+            :src="resolveConceptImageUrl(record.thumbnail)"
             :alt="record.title"
           />
           <div
@@ -245,13 +259,15 @@
       class="pagination"
     >
       <button
+        type="button"
         :disabled="currentPage === 1"
         @click="changePage(currentPage - 1)"
       >
         上一页
       </button>
-      <span>{{ currentPage }} / {{ totalPages }}</span>
+      <span class="tabular-nums">{{ currentPage }} / {{ totalPages }}</span>
       <button
+        type="button"
         :disabled="currentPage === totalPages"
         @click="changePage(currentPage + 1)"
       >
@@ -313,10 +329,15 @@
                   .results"
                 :key="idx"
                 class="image-item"
+                role="button"
+                tabindex="0"
+                :aria-label="`放大查看概念图 ${Number(idx) + 1}`"
                 @click="openLightbox(Number(idx))"
+                @keydown.enter="openLightbox(Number(idx))"
+                @keydown.space.prevent="openLightbox(Number(idx))"
               >
                 <img
-                  :src="withAccessToken('/' + img.output_path)"
+                  :src="resolveConceptImageUrl(img.output_path)"
                   :alt="`概念图 ${Number(idx) + 1}`"
                 />
                 <div class="image-overlay">
@@ -448,10 +469,10 @@
       <div class="lightbox-content">
         <img
           v-if="currentLightboxImage"
-          :src="withAccessToken('/' + currentLightboxImage.output_path)"
+          :src="resolveConceptImageUrl(currentLightboxImage.output_path)"
           :alt="`概念图 ${lightboxIndex + 1}`"
         />
-        <div class="lightbox-info">
+        <div class="lightbox-info tabular-nums">
           {{ lightboxIndex + 1 }} / {{ lightboxImages.length }}
           <span
             v-if="currentLightboxImage?.filename"
@@ -482,20 +503,32 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted } from "vue";
-import { useRouter } from "vue-router";
+import { ref, computed, watch, onMounted, onUnmounted } from "vue";
+import { useRoute, useRouter } from "vue-router";
 import {
   getConceptHistoryList,
   getConceptHistory,
   deleteConceptHistory,
+  getBackendBaseUrl,
   withAccessToken,
   type ConceptHistoryRecord,
   type ConceptHistoryDetail,
 } from "../api";
 import { useMessage, NPopconfirm } from "naive-ui";
 
+const route = useRoute();
 const router = useRouter();
 const message = useMessage();
+
+function resolveConceptImageUrl(rawPath?: string | null): string {
+  const path = String(rawPath || "").trim();
+  if (!path) return "";
+  if (/^https?:\/\//i.test(path)) {
+    return withAccessToken(path);
+  }
+  const normalized = path.replace(/^\/+/, "");
+  return withAccessToken(`${getBackendBaseUrl()}/${normalized}`);
+}
 
 const records = ref<ConceptHistoryRecord[]>([]);
 const loading = ref(false);
@@ -538,10 +571,15 @@ function nextImage() {
 }
 
 function handleKeydown(e: KeyboardEvent) {
-  if (!lightboxOpen.value) return;
-  if (e.key === "Escape") closeLightbox();
-  if (e.key === "ArrowLeft") prevImage();
-  if (e.key === "ArrowRight") nextImage();
+  if (lightboxOpen.value) {
+    if (e.key === "Escape") closeLightbox();
+    if (e.key === "ArrowLeft") prevImage();
+    if (e.key === "ArrowRight") nextImage();
+    return;
+  }
+  if (selectedRecord.value && e.key === "Escape") {
+    closeModal();
+  }
 }
 
 async function loadData() {
@@ -576,15 +614,27 @@ function changePage(page: number) {
   loadData();
 }
 
-async function viewRecord(record: ConceptHistoryRecord) {
-  const res = await getConceptHistory(record.id);
+async function openRecordById(recordId: string) {
+  if (!recordId) return;
+  const res = await getConceptHistory(recordId);
   if (res.success && res.data) {
     selectedRecord.value = res.data;
+  } else {
+    message.warning(res.error || "未找到对应的概念图记录");
   }
+}
+
+async function viewRecord(record: ConceptHistoryRecord) {
+  await openRecordById(record.id);
 }
 
 function closeModal() {
   selectedRecord.value = null;
+  if (route.query.view) {
+    const nextQuery = { ...route.query };
+    delete nextQuery.view;
+    void router.replace({ path: route.path, query: nextQuery });
+  }
 }
 
 async function handleDeleteRecord(record: ConceptHistoryRecord) {
@@ -621,10 +671,24 @@ function getStatusText(status: string) {
   return statusMap[status] || status;
 }
 
-onMounted(() => {
-  loadData();
+onMounted(async () => {
   window.addEventListener("keydown", handleKeydown);
+  await loadData();
+  const viewId = typeof route.query.view === "string" ? route.query.view.trim() : "";
+  if (viewId) {
+    await openRecordById(viewId);
+  }
 });
+
+watch(
+  () => route.query.view,
+  (val) => {
+    const viewId = typeof val === "string" ? val.trim() : "";
+    if (viewId && selectedRecord.value?.id !== viewId) {
+      void openRecordById(viewId);
+    }
+  },
+);
 
 onUnmounted(() => {
   window.removeEventListener("keydown", handleKeydown);
@@ -662,8 +726,12 @@ onUnmounted(() => {
   padding: 10px 20px;
   cursor: pointer;
   color: var(--text-sub);
+  background: transparent;
+  border: none;
   border-bottom: 2px solid transparent;
-  transition: all 0.2s;
+  font-family: inherit;
+  font-size: 14px;
+  transition: all var(--transition-fast);
 }
 
 .tab-item:hover {
@@ -816,6 +884,11 @@ onUnmounted(() => {
   position: absolute;
   top: 8px;
   right: 8px;
+  min-width: 32px;
+  min-height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   background: var(--bg-card);
   border: 1px solid var(--border-color);
   border-radius: var(--radius-xs);
@@ -826,8 +899,15 @@ onUnmounted(() => {
   transition: all var(--transition-fast);
 }
 
-.record-card:hover .delete-btn {
+.record-card:hover .delete-btn,
+.record-card:focus-within .delete-btn {
   opacity: 1;
+}
+
+@media (hover: none), (pointer: coarse) {
+  .delete-btn {
+    opacity: 1;
+  }
 }
 
 .delete-btn:hover {

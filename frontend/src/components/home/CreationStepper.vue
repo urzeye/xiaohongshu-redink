@@ -5,12 +5,17 @@
         v-for="(step, idx) in steps"
         :key="step.key"
         class="stepper-item"
+        :role="isStepClickable(step.key) ? 'button' : undefined"
+        :tabindex="isStepClickable(step.key) ? 0 : -1"
+        :aria-current="normalizedStep === step.key ? 'step' : undefined"
         :class="{
           active: normalizedStep === step.key,
           completed: isStepCompleted(step.key),
           clickable: isStepClickable(step.key),
         }"
         @click="handleStepClick(step.key)"
+        @keydown.enter="handleStepClick(step.key)"
+        @keydown.space.prevent="handleStepClick(step.key)"
       >
         <div class="step-indicator">
           <span v-if="isStepCompleted(step.key)" class="step-check">✓</span>
@@ -204,7 +209,7 @@ function handleStepClick(key: StepKey) {
 .stepper-item.active .step-indicator {
   background: var(--primary);
   border-color: var(--primary);
-  color: #ffffff;
+  color: var(--text-on-primary);
   box-shadow: 0 0 16px rgba(255, 36, 66, 0.4);
 }
 

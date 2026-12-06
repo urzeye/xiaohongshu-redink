@@ -14,8 +14,11 @@
  * 4. result: 查看生成结果
  */
 import { defineStore } from 'pinia'
-import { appendUrlParams, withAccessToken } from '../api'
+import { appendUrlParams, createHistory, withAccessToken } from '../api'
 import type { Page } from '../api'
+
+// 模块级单次历史落库互斥锁，防止 HomeView 与 OutlineView 竞态双写
+let creatingHistoryPromise: Promise<string | null> | null = null
 
 /**
  * 生成的图片信息
@@ -313,6 +316,7 @@ export const useGeneratorStore = defineStore('generator', {
      * 清理：图片、任务ID、历史记录ID、进度、内容结果
      */
     resetGenerationContext() {
+      creatingHistoryPromise = null
       this.progress = {
         current: 0,
         total: 0,
@@ -323,6 +327,53 @@ export const useGeneratorStore = defineStore('generator', {
       this.imageJobId = null
       this.recordId = null
       this.clearContent()
+    },
+
+    /**
+     * 幂等创建历史记录（通过模块级 Promise 互斥锁避免竞态重复落库）
+     */
+    async ensureHistoryRecord(
+      title?: string,
+      outline?: { raw: string; pages: Page[] }
+    ): Promise<string | null> {
+      if (this.recordId) {
+        return this.recordId
+      }
+      if (creatingHistoryPromise) {
+        return creatingHistoryPromise
+      }
+
+      const resolvedTitle = String(title ?? this.topic ?? '').trim()
+      const resolvedOutline = outline ?? {
+        raw: this.outline.raw,
+        pages: this.outline.pages
+      }
+      if (!resolvedTitle && resolvedOutline.pages.length === 0) {
+        return null
+      }
+
+      const pending = (async (): Promise<string | null> => {
+        try {
+          const result = await createHistory(resolvedTitle, resolvedOutline)
+          if (result.success && result.record_id) {
+            this.setRecordId(result.record_id)
+            return result.record_id
+          }
+          console.error('创建历史记录失败:', result.error || '未知错误')
+          return null
+        } catch (err: any) {
+          console.error('创建历史记录异常:', err?.message || err)
+          return null
+        }
+      })()
+
+      creatingHistoryPromise = pending
+      void pending.finally(() => {
+        if (creatingHistoryPromise === pending) {
+          creatingHistoryPromise = null
+        }
+      })
+      return pending
     },
 
     /**
@@ -503,12 +554,17 @@ export const useGeneratorStore = defineStore('generator', {
       if (image) {
         image.status = status
         if (url) image.url = withAccessToken(url)
-        if (error) image.error = error
+        if (error) {
+          image.error = error
+        } else if (status === 'done') {
+          delete image.error
+        }
       }
-      // 成功完成时增加计数
-      if (status === 'done') {
-        this.progress.current++
-      }
+      // 幂等重算已完成计数，彻底杜绝重复回调导致的进度突破 100%
+      const doneCount = this.images.filter(img => img.status === 'done').length
+      const totalCount = Math.max(this.progress.total, this.images.length)
+      this.progress.total = totalCount
+      this.progress.current = Math.min(doneCount, totalCount)
     },
 
     /**
@@ -524,6 +580,10 @@ export const useGeneratorStore = defineStore('generator', {
         image.url = appendUrlParams(withAccessToken(newUrl), { t: timestamp })
         image.status = 'done'
         delete image.error
+        this.progress.current = Math.min(
+          this.images.filter(img => img.status === 'done').length,
+          Math.max(this.progress.total, this.images.length)
+        )
       }
     },
 
@@ -581,6 +641,7 @@ export const useGeneratorStore = defineStore('generator', {
      * 用于开始新的生成任务时清空之前的数据
      */
     reset() {
+      creatingHistoryPromise = null
       // 重置当前阶段为输入阶段
       this.stage = 'input'
 

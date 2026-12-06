@@ -81,36 +81,49 @@
     >
       <div
         class="tabs-container"
+        role="tablist"
         style="border-bottom: none"
       >
-        <div
+        <button
+          type="button"
+          role="tab"
+          :aria-selected="currentTab === 'all'"
           class="tab-item"
           :class="{ active: currentTab === 'all' }"
           @click="switchTab('all')"
         >
           全部
-        </div>
-        <div
+        </button>
+        <button
+          type="button"
+          role="tab"
+          :aria-selected="currentTab === 'pending'"
           class="tab-item"
           :class="{ active: currentTab === 'pending' }"
           @click="switchTab('pending')"
         >
           待发布
-        </div>
-        <div
+        </button>
+        <button
+          type="button"
+          role="tab"
+          :aria-selected="currentTab === 'published'"
           class="tab-item"
           :class="{ active: currentTab === 'published' }"
           @click="switchTab('published')"
         >
           已发布
-        </div>
-        <div
+        </button>
+        <button
+          type="button"
+          role="tab"
+          :aria-selected="currentTab === 'draft'"
           class="tab-item"
           :class="{ active: currentTab === 'draft' }"
           @click="switchTab('draft')"
         >
           草稿箱
-        </div>
+        </button>
       </div>
 
       <div class="toolbar-right">
@@ -254,19 +267,21 @@
       class="pagination-wrapper"
     >
       <button
+        type="button"
         class="page-btn"
         :disabled="currentPage === 1"
         @click="changePage(currentPage - 1)"
       >
-        Previous
+        上一页
       </button>
-      <span class="page-indicator">{{ currentPage }} / {{ totalPages }}</span>
+      <span class="page-indicator tabular-nums">{{ currentPage }} / {{ totalPages }}</span>
       <button
+        type="button"
         class="page-btn"
         :disabled="currentPage === totalPages"
         @click="changePage(currentPage + 1)"
       >
-        Next
+        下一页
       </button>
     </div>
 
@@ -276,6 +291,8 @@
       :visible="!!viewingRecord"
       :record="viewingRecord"
       :regeneratingImages="regeneratingImages"
+      :imageCacheBuster="imageCacheBuster"
+      :escEnabled="!showOutlineModal && !showContentModal"
       @close="closeGallery"
       @showOutline="showOutlineModal = true"
       @showContent="showContentModal = true"
@@ -431,10 +448,9 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted } from "vue";
+import { ref, onMounted, onUnmounted } from "vue";
 import { useRouter, useRoute } from "vue-router";
 import {
-  appendUrlParams,
   getHistoryList,
   deleteHistory,
   getHistory,
@@ -482,6 +498,7 @@ interface UnifiedRecord {
 
 // 数据状态
 const records = ref<UnifiedRecord[]>([]);
+const allRecordsCache = ref<UnifiedRecord[]>([]);
 const allUnifiedRecords = ref<UnifiedRecord[]>([]);
 const loading = ref(false);
 const stats = ref<any>(null);
@@ -489,6 +506,10 @@ const currentTab = ref("all");
 const searchKeyword = ref("");
 const currentPage = ref(1);
 const totalPages = ref(1);
+
+// 竞态序号与防抖定时器
+let loadRequestSeq = 0;
+let searchDebounceTimer: number | null = null;
 
 // 排序状态与选项
 const sortBy = ref<string>("created_desc");
@@ -504,6 +525,7 @@ const sortOptions = [
 // 查看器状态
 const viewingRecord = ref<any>(null);
 const regeneratingImages = ref<Set<number>>(new Set());
+const imageCacheBuster = ref<Record<number, number>>({});
 const showOutlineModal = ref(false);
 const showContentModal = ref(false);
 const isScanning = ref(false);
@@ -621,139 +643,147 @@ function handleSortChange(value: string) {
 }
 
 /**
- * 加载历史记录列表（整合小红书和概念可视化）
+ * 基于全量缓存实时计算统计指标，避免重复拉取全量列表
  */
-async function loadData() {
+function recomputeStatsFromCache(allRecords: UnifiedRecord[]) {
+  let total = 0;
+  let completed = 0;
+  let published = 0;
+  let pending = 0;
+  let draft = 0;
+
+  allRecords.forEach((r) => {
+    total++;
+    if (r.recordType === "concept") {
+      if (r.status === "completed") {
+        completed++;
+        pending++;
+      } else if (r.status === "draft" || r.status === "in_progress") {
+        draft++;
+      }
+      return;
+    }
+
+    if (r.is_published) {
+      published++;
+    } else if (r.status === "completed") {
+      pending++;
+    } else if (r.status === "draft") {
+      draft++;
+    }
+    if (r.status === "completed") completed++;
+  });
+
+  stats.value = {
+    total,
+    by_status: { completed, published, pending, draft },
+  };
+}
+
+/**
+ * 基于全量缓存按当前 Tab 与搜索关键词过滤并分页
+ */
+function applyFilterAndSlice() {
+  const kw = searchKeyword.value.trim().toLowerCase();
+  const filtered = allRecordsCache.value.filter((r) => {
+    if (currentTab.value === "published") {
+      if (r.recordType === "concept" || !r.is_published) return false;
+    } else if (currentTab.value === "pending") {
+      if (r.recordType === "concept") {
+        if (r.status !== "completed") return false;
+      } else if (r.is_published || r.status !== "completed") {
+        return false;
+      }
+    } else if (currentTab.value === "draft") {
+      if (r.status !== "draft" && r.status !== "in_progress") return false;
+    }
+
+    if (kw) {
+      return (r.title || "").toLowerCase().includes(kw);
+    }
+    return true;
+  });
+
+  allUnifiedRecords.value = filtered;
+  applyCurrentPageSlice();
+}
+
+/**
+ * 合并加载小红书与概念可视化历史（单次并行请求 + requestSeq 防竞态）
+ */
+async function loadAllHistory() {
+  const reqSeq = ++loadRequestSeq;
   loading.value = true;
   try {
-    let xiaohongshuStatusFilter: string | undefined = undefined;
-    let conceptStatusFilter: string | undefined = undefined;
-
-    if (currentTab.value === "published") {
-      xiaohongshuStatusFilter = "published";
-      conceptStatusFilter = "__none__"; // 概念图暂无发布状态
-    } else if (currentTab.value === "pending") {
-      xiaohongshuStatusFilter = "pending";
-      conceptStatusFilter = "completed";
-    } else if (currentTab.value === "draft") {
-      xiaohongshuStatusFilter = "draft";
-      conceptStatusFilter = "draft";
-    }
-
-    // 并行请求两种历史记录
     const [xiaohongshuRes, conceptRes] = await Promise.all([
-      getHistoryList(1, 100, xiaohongshuStatusFilter), // 获取更多以便合并排序
-      conceptStatusFilter === "__none__"
-        ? Promise.resolve({ success: true, data: { records: [] } })
-        : getConceptHistoryList(1, 100, conceptStatusFilter),
+      getHistoryList(1, 200),
+      getConceptHistoryList(1, 200),
     ]);
 
-    // 合并记录
-    const allRecords: UnifiedRecord[] = [];
+    if (reqSeq !== loadRequestSeq) return;
 
+    const merged: UnifiedRecord[] = [];
     if (xiaohongshuRes.success && xiaohongshuRes.records) {
-      allRecords.push(...xiaohongshuRes.records.map(convertXiaohongshuRecord));
+      merged.push(...xiaohongshuRes.records.map(convertXiaohongshuRecord));
+    }
+    if (conceptRes.success && conceptRes.data?.records) {
+      merged.push(...conceptRes.data.records.map(convertConceptRecord));
     }
 
-    if (conceptRes.success && (conceptRes as any).data?.records) {
-      allRecords.push(...(conceptRes as any).data.records.map(convertConceptRecord));
-    }
-
-    const kw = searchKeyword.value.trim().toLowerCase();
-    allUnifiedRecords.value = kw
-      ? allRecords.filter((r) => r.title.toLowerCase().includes(kw))
-      : allRecords;
-
-    applyCurrentPageSlice();
+    allRecordsCache.value = merged;
+    recomputeStatsFromCache(merged);
+    applyFilterAndSlice();
   } catch (e) {
+    if (reqSeq !== loadRequestSeq) return;
     console.error("加载历史记录失败:", e);
   } finally {
-    loading.value = false;
+    if (reqSeq === loadRequestSeq) {
+      loading.value = false;
+    }
   }
 }
 
 /**
- * 加载统计数据（合并小红书和概念可视化）
- */
-async function loadStats() {
-  try {
-    // 并行获取两种记录用于统计
-    const [xiaohongshuRes, conceptRes] = await Promise.all([
-      getHistoryList(1, 100),
-      getConceptHistoryList(1, 100),
-    ]);
-
-    let total = 0;
-    let completed = 0;
-    let published = 0;
-    let pending = 0;
-    let draft = 0;
-
-    // 统计小红书记录
-    if (xiaohongshuRes.success && xiaohongshuRes.records) {
-      xiaohongshuRes.records.forEach((r) => {
-        total++;
-        if (r.is_published) {
-          published++;
-        } else if (r.status === "completed") {
-          pending++;
-        } else if (r.status === "draft") {
-          draft++;
-        }
-        if (r.status === "completed") completed++;
-      });
-    }
-
-    // 统计概念可视化记录
-    if (conceptRes.success && conceptRes.data?.records) {
-      conceptRes.data.records.forEach((r) => {
-        total++;
-        if (r.status === "completed") {
-          completed++;
-          pending++;
-        } else if (r.status === "draft" || r.status === "in_progress") {
-          draft++;
-        }
-      });
-    }
-
-    stats.value = {
-      total,
-      by_status: { completed, published, pending, draft },
-    };
-  } catch (e) {
-    console.error("加载统计数据失败:", e);
-  }
-}
-
-/**
- * 切换标签页
+ * 切换标签页（基于已加载全量缓存瞬时切换，彻底消除 Tab 竞态）
  */
 function switchTab(tab: string) {
   currentTab.value = tab;
   currentPage.value = 1;
-  loadData();
+  applyFilterAndSlice();
 }
 
 /**
- * 搜索历史记录
+ * 搜索历史记录（立即执行或 300ms 防抖）
  */
 function handleSearch() {
+  if (searchDebounceTimer !== null) {
+    clearTimeout(searchDebounceTimer);
+    searchDebounceTimer = null;
+  }
   currentPage.value = 1;
-  loadData();
+  applyFilterAndSlice();
 }
 
 function handleSearchInput() {
-  if (!searchKeyword.value.trim()) {
-    handleSearch();
+  if (searchDebounceTimer !== null) {
+    clearTimeout(searchDebounceTimer);
   }
+  searchDebounceTimer = window.setTimeout(() => {
+    searchDebounceTimer = null;
+    currentPage.value = 1;
+    applyFilterAndSlice();
+  }, 300);
 }
 
 /**
- * 根据记录 ID 查找统一记录
+ * 根据记录 ID 在全集中查找统一记录（修复跨页深链查找漏洞）
  */
 function findUnifiedRecord(id: string): UnifiedRecord | undefined {
-  return records.value.find((r) => r.id === id);
+  return (
+    allRecordsCache.value.find((r) => r.id === id) ||
+    allUnifiedRecords.value.find((r) => r.id === id) ||
+    records.value.find((r) => r.id === id)
+  );
 }
 
 /**
@@ -813,7 +843,10 @@ async function viewImages(id: string) {
 
   // 小红书记录：打开图片查看器
   const res = await getHistory(id);
-  if (res.success) viewingRecord.value = res.record;
+  if (res.success && res.record) {
+    imageCacheBuster.value = {};
+    viewingRecord.value = res.record;
+  }
 }
 
 function openResultPage(id: string) {
@@ -852,6 +885,7 @@ function closeGallery() {
   viewingRecord.value = null;
   showOutlineModal.value = false;
   showContentModal.value = false;
+  imageCacheBuster.value = {};
 }
 
 async function copyToClipboard(text: string): Promise<boolean> {
@@ -938,8 +972,7 @@ async function confirmDelete(record: any) {
       await deleteHistory(record.id);
     }
     message.success("记录已成功删除");
-    await loadData();
-    await loadStats();
+    await loadAllHistory();
   } catch (err: any) {
     message.error("删除失败: " + (err?.message || String(err)));
   }
@@ -983,21 +1016,14 @@ async function regenerateHistoryImage(index: number) {
     );
 
     if (result.success && result.image_url) {
-      const filename = result.image_url.split("/").pop();
+      const filename = result.image_url.split("/").pop()?.split("?")[0] || "";
       viewingRecord.value.images.generated[index] = filename;
 
-      // 刷新图片
-      const timestamp = Date.now();
-      const imgElements = document.querySelectorAll(
-        `img[src*="${viewingRecord.value.images.task_id}/${filename}"]`,
-      );
-      imgElements.forEach((img) => {
-        const baseUrl = (img as HTMLImageElement).src.split("?")[0];
-        (img as HTMLImageElement).src = appendUrlParams(
-          withAccessToken(baseUrl),
-          { t: timestamp },
-        );
-      });
+      // 通过响应式 imageCacheBuster 刷新图片，不再直接操作 DOM src
+      imageCacheBuster.value = {
+        ...imageCacheBuster.value,
+        [index]: Date.now(),
+      };
 
       await updateHistory(viewingRecord.value.id, {
         images: {
@@ -1007,6 +1033,7 @@ async function regenerateHistoryImage(index: number) {
       });
 
       regeneratingImages.value.delete(index);
+      message.success(`第 ${index + 1} 页图片已重新生成`);
     } else {
       regeneratingImages.value.delete(index);
       message.error("重新生成失败: " + (result.error || "未知错误"));
@@ -1056,8 +1083,7 @@ async function handleScanAll() {
       }
 
       message.success(msgText);
-      await loadData();
-      await loadStats();
+      await loadAllHistory();
     } else {
       message.error("扫描失败: " + (result.error || "未知错误"));
     }
@@ -1069,24 +1095,27 @@ async function handleScanAll() {
   }
 }
 
+function handleContentModalEsc(e: KeyboardEvent) {
+  if (e.key === "Escape" && showContentModal.value) {
+    showContentModal.value = false;
+  }
+}
+
 onMounted(async () => {
-  await loadData();
-  await loadStats();
+  window.addEventListener("keydown", handleContentModalEsc);
+  await loadAllHistory();
 
   // 检查路由参数，如果有 ID 则自动打开图片查看器
   if (route.params.id) {
     await viewImages(route.params.id as string);
   }
+});
 
-  // 自动执行一次扫描（静默，不显示结果）
-  try {
-    const result = await scanAllTasks();
-    if (result.success && (result.synced || 0) > 0) {
-      await loadData();
-      await loadStats();
-    }
-  } catch (e) {
-    console.error("自动扫描失败:", e);
+onUnmounted(() => {
+  window.removeEventListener("keydown", handleContentModalEsc);
+  if (searchDebounceTimer !== null) {
+    clearTimeout(searchDebounceTimer);
+    searchDebounceTimer = null;
   }
 });
 </script>
@@ -1186,6 +1215,19 @@ onMounted(async () => {
   grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
   gap: 24px;
   margin-bottom: 40px;
+}
+
+.tabs-container .tab-item {
+  background: transparent;
+  border: none;
+  font-family: inherit;
+}
+
+.page-indicator {
+  font-size: 13px;
+  color: var(--text-sub);
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
 }
 
 /* Pagination */
